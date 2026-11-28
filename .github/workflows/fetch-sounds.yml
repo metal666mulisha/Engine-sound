@@ -17,7 +17,7 @@ jobs:
       - name: Download Freesound HQ previews
         run: |
           mkdir -p sounds/raw
-          while read -r id name; do
+          while read -r id name _; do
             [ -z "$id" ] && continue
             case "$id" in \#*) continue;; esac
             out="sounds/raw/${id}_${name}.mp3"
