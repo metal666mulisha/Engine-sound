@@ -8,7 +8,7 @@ import java.util.Random;
  * resonance; the pulses are shaped by exhaust formant filters, a load-dependent
  * low-pass, and saturation. Adds intake noise, overrun crackle and turbo sounds.
  */
-public final class EngineSynth {
+public final class EngineSynth implements EngineVoice {
     private final double sr;
     private EngineProfile p;
     private final Random rnd = new Random();
@@ -52,14 +52,17 @@ public final class EngineSynth {
 
     public EngineProfile getProfile() { return p; }
 
+    @Override
     public void setVolume(double v) { volume = Math.max(0, Math.min(1, v)); }
 
     /** rpm, and load from -1 (overrun) through 0 (idle) to 1 (full throttle). */
+    @Override
     public void setTarget(double rpm, double load) {
         targetRpm = rpm;
         targetLoad = Math.max(-1, Math.min(1, load));
     }
 
+    @Override
     public synchronized void render(float[] out, int n) {
         final EngineProfile pr = p;
         final int cyl = pr.cylinders;

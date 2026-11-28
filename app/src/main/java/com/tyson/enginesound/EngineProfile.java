@@ -17,6 +17,7 @@ public final class EngineProfile {
     public final boolean turbo;
     public final double idleRpm, redline;
     public final double gain;           // output normalisation
+    public String sampleOn, sampleOff;  // asset folders for recorded engines (null = synth)
 
     public EngineProfile(String name, int cylinders, double[] fireAngles, int[] bank,
                          double[] pulseFreq, double pulseDecay, double[][] formants,
@@ -43,6 +44,18 @@ public final class EngineProfile {
         this.gain = gainIn * 0.62;
     }
 
+    /** A recorded engine: rpm range for the virtual gearbox plus asset folders. */
+    private static EngineProfile recorded(String name, String on, String off, double idle, double redline) {
+        EngineProfile p = new EngineProfile(name, 8, even(8), new int[8], new double[]{200, 200}, 0.003,
+            new double[][]{{100, 1, 1}, {400, 2, 0.5}, {1200, 3, 0.2}}, 1000, 2000, 1000, 1.5, 0.1, 0.1, 1.0,
+            false, idle, redline, 1.0);
+        p.sampleOn = on;
+        p.sampleOff = off;
+        return p;
+    }
+
+    public boolean isRecorded() { return sampleOn != null; }
+
     private static double[] even(int n) {
         double[] a = new double[n];
         for (int i = 0; i < n; i++) a[i] = i * 720.0 / n;
@@ -56,6 +69,8 @@ public final class EngineProfile {
     }
 
     public static final EngineProfile[] ALL = {
+        recorded("Real V8 (Ford GT recording)", "v8_on", null, 800, 5200),
+        recorded("Real 5-cyl (Volvo S60 recording)", "i5_on", "i5_off", 850, 6200),
         // Crossplane V8: firing order 1-8-4-3-6-5-7-2, uneven bank sequence gives the burble.
         new EngineProfile("Muscle V8", 8, even(8), new int[]{0, 1, 1, 0, 1, 0, 0, 1},
             new double[]{190, 225}, 0.0030,

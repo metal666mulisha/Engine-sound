@@ -172,7 +172,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
         int profileIdx = Live.profileIndex;
         EngineProfile profile = EngineProfile.ALL[profileIdx];
-        EngineSynth synth = new EngineSynth(sr, profile);
+        EngineVoice synth = makeVoice(sr, profile);
         Drivetrain drive = new Drivetrain(profile);
         float[] buf = new float[block];
         double dt = block / (double) sr;
@@ -183,7 +183,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
             if (Live.profileIndex != profileIdx) {
                 profileIdx = Live.profileIndex;
                 profile = EngineProfile.ALL[profileIdx];
-                synth.setProfile(profile);
+                synth = makeVoice(sr, profile);
                 drive.setProfile(profile);
             }
 
@@ -220,6 +220,34 @@ public class EngineService extends Service implements SensorEventListener, Locat
         }
         track.stop();
         track.release();
+    }
+
+    private EngineVoice makeVoice(int sr, EngineProfile p) {
+        if (p.isRecorded()) {
+            try {
+                SampleBank on = loadBank(p.sampleOn);
+                SampleBank off = p.sampleOff != null ? loadBank(p.sampleOff) : null;
+                return new SampleEngine(sr, on, off);
+            } catch (Exception e) {
+                android.util.Log.e("EngineSound", "could not load samples", e);
+                return new EngineSynth(sr, EngineProfile.ALL[2]);
+            }
+        }
+        return new EngineSynth(sr, p);
+    }
+
+    private final java.util.HashMap<String, SampleBank> bankCache = new java.util.HashMap<>();
+
+    private SampleBank loadBank(String dir) throws java.io.IOException {
+        SampleBank b = bankCache.get(dir);
+        if (b == null) {
+            try (java.io.InputStream a = getAssets().open(dir + "/audio.raw");
+                 java.io.InputStream m = getAssets().open(dir + "/rpm.txt")) {
+                b = new SampleBank(a, m);
+            }
+            bankCache.put(dir, b);
+        }
+        return b;
     }
 
     @Override

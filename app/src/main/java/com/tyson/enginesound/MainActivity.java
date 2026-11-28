@@ -193,6 +193,11 @@ public class MainActivity extends Activity {
                 13, Color.GRAY, false);
         help.setPadding(0, dp(14), 0, 0);
         root.addView(help);
+        TextView credits = text("Recorded engines: Ford GT V8 by djbono (Sampling+ 1.0), "
+                + "Volvo S60 5-cyl by Arto Koivisto / el-bee (CC BY-NC 4.0), via freesound.org.",
+                11, Color.DKGRAY, false);
+        credits.setPadding(0, dp(12), 0, 0);
+        root.addView(credits);
         return scroll;
     }
 
