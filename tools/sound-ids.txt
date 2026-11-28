@@ -1,0 +1,10 @@
+# freesound id  name   (licence / author)
+61261 holden308_v8        # Sampling+ 1.0, Hybrid34
+144454 summernats_sc_v8   # CC BY 3.0, Ears68
+213977 summernats_v8_2    # check licence, Ears68
+19338 ford_gt_v8          # Sampling+ 1.0, djbono
+49988 dodge318_v8         # CC BY 3.0, BoilingSand
+644878 volvo_s60_i5_ramp  # CC BY-NC 4.0, el-bee (Arto Koivisto)
+644879 volvo_s60_i5_ramp2 # CC BY-NC 4.0, el-bee
+432508 open_header_v8s    # check licence, holderall
+106553 rover216_i4        # check licence, Tomlija

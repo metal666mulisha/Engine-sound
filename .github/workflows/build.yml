@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore: ['sounds/**', 'tools/**', '.github/workflows/fetch-sounds.yml']
   workflow_dispatch:
 
 permissions:

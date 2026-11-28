@@ -1,0 +1,40 @@
+name: Fetch source recordings
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/sound-ids.txt']
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Freesound HQ previews
+        run: |
+          mkdir -p sounds/raw
+          while read -r id name; do
+            [ -z "$id" ] && continue
+            case "$id" in \#*) continue;; esac
+            out="sounds/raw/${id}_${name}.mp3"
+            [ -f "$out" ] && continue
+            url=$(curl -sL -A "Mozilla/5.0" "https://freesound.org/s/$id/" | grep -o 'https://cdn.freesound.org/previews/[0-9]*/[0-9]*_[0-9]*-hq.mp3' | head -1)
+            if [ -z "$url" ]; then
+              lq=$(curl -sL -A "Mozilla/5.0" "https://freesound.org/s/$id/" | grep -o 'https://cdn.freesound.org/previews/[0-9]*/[0-9]*_[0-9]*-lq.mp3' | head -1)
+              url="${lq%-lq.mp3}-hq.mp3"
+            fi
+            echo "$id -> $url"
+            curl -sL -A "Mozilla/5.0" -o "$out" "$url" || echo "failed $id"
+            ls -la "$out"
+          done < tools/sound-ids.txt
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add sounds/raw
+          git commit -m "Add source recordings [skip ci]" || echo "nothing new"
+          git push
