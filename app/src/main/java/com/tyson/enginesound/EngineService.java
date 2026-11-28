@@ -1,0 +1,260 @@
+package com.tyson.enginesound;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.Process;
+import android.os.SystemClock;
+
+public class EngineService extends Service implements SensorEventListener, LocationListener {
+    public static final String ACTION_STOP = "com.tyson.enginesound.STOP";
+    private static final String CHANNEL = "engine";
+    private static final int NOTIF_ID = 1;
+
+    private final MotionEstimator motion = new MotionEstimator();
+    private SensorManager sensors;
+    private LocationManager locations;
+    private HandlerThread sensorThread;
+    private PowerManager.WakeLock wakeLock;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+    private Thread audioThread;
+    private volatile boolean audioRunning;
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (Live.running) return START_STICKY;
+
+        startInForeground();
+        Live.running = true;
+        motion.reset();
+
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "EngineSound:run");
+        wakeLock.acquire(6 * 60 * 60 * 1000L);
+
+        startSensors();
+        startLocation();
+        requestAudioFocus();
+        startAudio();
+        return START_STICKY;
+    }
+
+    private void startInForeground() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Engine sound", NotificationManager.IMPORTANCE_LOW);
+        nm.createNotificationChannel(ch);
+
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, EngineService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
+
+        Notification n = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("Engine Sound running")
+                .setContentText(EngineProfile.ALL[Live.profileIndex].name)
+                .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
+                .setOngoing(true)
+                .build();
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+            if (hasLocationPermission()) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+            startForeground(NOTIF_ID, n, type);
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startSensors() {
+        sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        sensorThread = new HandlerThread("sensors");
+        sensorThread.start();
+        Handler h = new Handler(sensorThread.getLooper());
+        Sensor lin = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+        Sensor grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
+        if (grav != null) sensors.registerListener(this, grav, SensorManager.SENSOR_DELAY_GAME, h);
+        if (lin != null) sensors.registerListener(this, lin, SensorManager.SENSOR_DELAY_GAME, h);
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void startLocation() {
+        if (!hasLocationPermission()) return;
+        locations = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        try {
+            locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, this, sensorThread.getLooper());
+        } catch (Exception ignored) { }
+    }
+
+    private void requestAudioFocus() {
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build();
+        focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attrs)
+                .setOnAudioFocusChangeListener(change -> {
+                    // phone calls etc. mute us; we come back when they finish
+                    Live.muted = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+                })
+                .build();
+        audioManager.requestAudioFocus(focusRequest);
+    }
+
+    private void startAudio() {
+        audioRunning = true;
+        audioThread = new Thread(this::audioLoop, "engine-audio");
+        audioThread.start();
+    }
+
+    private void audioLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
+        int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
+        if (sr <= 0) sr = 48000;
+        final int block = 256;
+        int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
+        int bufBytes = Math.max(minBuf, block * 4 * 4);
+
+        AudioTrack track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(sr)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                .setBufferSizeInBytes(bufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .build();
+
+        int profileIdx = Live.profileIndex;
+        EngineProfile profile = EngineProfile.ALL[profileIdx];
+        EngineSynth synth = new EngineSynth(sr, profile);
+        Drivetrain drive = new Drivetrain(profile);
+        float[] buf = new float[block];
+        double dt = block / (double) sr;
+        double fade = 0;
+
+        track.play();
+        while (audioRunning) {
+            if (Live.profileIndex != profileIdx) {
+                profileIdx = Live.profileIndex;
+                profile = EngineProfile.ALL[profileIdx];
+                synth.setProfile(profile);
+                drive.setProfile(profile);
+            }
+
+            double speed, accel, rev;
+            long demoStart = Live.demoStartMs;
+            if (demoStart != 0) {
+                double t = (SystemClock.elapsedRealtime() - demoStart) / 1000.0;
+                if (t > DemoDrive.LENGTH) { Live.demoStartMs = 0; t = DemoDrive.LENGTH; }
+                double[] d = DemoDrive.at(t);
+                speed = d[0]; accel = d[1]; rev = Math.max(d[2], Live.rev);
+            } else {
+                speed = motion.getSpeed();
+                accel = motion.getAccel();
+                rev = Live.rev;
+            }
+
+            drive.update(dt, speed, accel, Live.fullAccel, rev);
+            synth.setTarget(drive.rpm, drive.load);
+
+            // fade in on start, fade out when muted
+            double targetFade = Live.muted ? 0 : 1;
+            fade += (targetFade - fade) * 0.05;
+            synth.setVolume(Live.volume * fade);
+            synth.render(buf, block);
+            track.write(buf, 0, block, AudioTrack.WRITE_BLOCKING);
+
+            Live.speedKmh = speed * 3.6;
+            Live.accel = accel;
+            Live.rpm = drive.rpm;
+            Live.gear = drive.gear;
+            Live.load = drive.load;
+            Live.gps = motion.hasGps();
+            Live.calibrated = motion.isCalibrated();
+        }
+        track.stop();
+        track.release();
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        int type = e.sensor.getType();
+        if (type == Sensor.TYPE_GRAVITY) motion.onGravity(e.values);
+        else if (type == Sensor.TYPE_LINEAR_ACCELERATION) motion.onLinearAccel(e.values, e.timestamp);
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+
+    @Override
+    public void onLocationChanged(Location loc) {
+        if (loc.hasSpeed()) motion.onGps(loc.getSpeed(), loc.getElapsedRealtimeNanos());
+    }
+
+    @Override public void onProviderEnabled(String provider) { }
+    @Override public void onProviderDisabled(String provider) { }
+    @Override public void onStatusChanged(String provider, int status, Bundle extras) { }
+
+    @Override
+    public void onDestroy() {
+        audioRunning = false;
+        if (audioThread != null) {
+            try { audioThread.join(500); } catch (InterruptedException ignored) { }
+        }
+        if (sensors != null) sensors.unregisterListener(this);
+        if (locations != null) locations.removeUpdates(this);
+        if (sensorThread != null) sensorThread.quitSafely();
+        if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+        if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        Live.running = false;
+        Live.demoStartMs = 0;
+        Live.muted = false;
+        super.onDestroy();
+    }
+}

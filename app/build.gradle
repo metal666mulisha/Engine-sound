@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application'
+}
+
+def buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as int
+
+android {
+    namespace 'com.tyson.enginesound'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.tyson.enginesound'
+        minSdk 26
+        targetSdk 35
+        versionCode buildNumber
+        versionName "1.0." + buildNumber
+    }
+
+    signingConfigs {
+        tyson {
+            storeFile file('enginesound.keystore')
+            storePassword 'enginesound'
+            keyAlias 'enginesound'
+            keyPassword 'enginesound'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.tyson
+        }
+        debug {
+            signingConfig signingConfigs.tyson
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
