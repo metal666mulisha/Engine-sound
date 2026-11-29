@@ -166,11 +166,11 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
         if (sr <= 0) sr = 48000;
 
-        // Match hardware burst size (typically 192 or 240 frames = 4-5 ms) to unlock Android's fast-path mixer
+        // Match hardware burst size (typically 192 or 240 frames = 4-5 ms) + STEREO to unlock Android's FastMixer
         int nativeBurst = getNativeIntProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER, 192);
         final int block = Math.max(128, Math.min(512, nativeBurst));
-        int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
-        int bufBytes = Math.max(minBuf, block * 4 * 4);
+        int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
+        int bufBytes = Math.max(minBuf, block * 2 * 4 * 4);
 
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -180,7 +180,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setAudioFormat(new AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                         .setSampleRate(sr)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build())
                 .setBufferSizeInBytes(bufBytes)
                 .setTransferMode(AudioTrack.MODE_STREAM)
@@ -193,13 +193,26 @@ public class EngineService extends Service implements SensorEventListener, Locat
         if (capFrames > 0) {
             track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
         }
+        Live.audioLatencyMs = (int) Math.round(track.getBufferSizeInFrames() * 1000.0 / sr);
         int lastUnderruns = track.getUnderrunCount();
+
+        // Pre-warm recorded banks on a background thread so profile switches never glitch
+        new Thread(() -> {
+            for (EngineProfile ep : EngineProfile.ALL) {
+                if (ep.isRecorded()) {
+                    try {
+                        loadBank(ep.sampleOn);
+                        if (ep.sampleOff != null) loadBank(ep.sampleOff);
+                    } catch (Exception ignored) { }
+                }
+            }
+        }, "bank-preload").start();
 
         int profileIdx = Live.profileIndex;
         EngineProfile profile = EngineProfile.ALL[profileIdx];
         EngineVoice synth = makeVoice(sr, profile);
         Drivetrain drive = new Drivetrain(profile);
-        float[] buf = new float[block];
+        float[] buf = new float[block * 2];
         double dt = block / (double) sr;
         double fade = 0;
 
@@ -232,10 +245,10 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
             // fast fade in on start, smooth mute on phone calls
             double targetFade = Live.muted ? 0 : 1;
-            fade += (targetFade - fade) * 0.15;
+            fade += (targetFade - fade) * 0.20;
             synth.setVolume(Live.volume * fade);
-            synth.render(buf, block);
-            track.write(buf, 0, block, AudioTrack.WRITE_BLOCKING);
+            synth.renderStereo(buf, block);
+            track.write(buf, 0, block * 2, AudioTrack.WRITE_BLOCKING);
 
             // Auto-grow buffer by 1 burst (max 4) only if an underrun ever occurs
             if (activeBursts < 4) {
@@ -245,6 +258,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
                     activeBursts++;
                     if (capFrames > 0) {
                         track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+                        Live.audioLatencyMs = (int) Math.round(track.getBufferSizeInFrames() * 1000.0 / sr);
                     }
                 }
             }
@@ -266,7 +280,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
             try {
                 SampleBank on = loadBank(p.sampleOn);
                 SampleBank off = p.sampleOff != null ? loadBank(p.sampleOff) : null;
-                return new SampleEngine(sr, on, off);
+                return new SampleEngine(sr, on, off, p.cylinders);
             } catch (Exception e) {
                 android.util.Log.e("EngineSound", "could not load samples", e);
                 return new EngineSynth(sr, EngineProfile.ALL[2]);
@@ -277,7 +291,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
     private final java.util.HashMap<String, SampleBank> bankCache = new java.util.HashMap<>();
 
-    private SampleBank loadBank(String dir) throws java.io.IOException {
+    private synchronized SampleBank loadBank(String dir) throws java.io.IOException {
         SampleBank b = bankCache.get(dir);
         if (b == null) {
             try (java.io.InputStream a = getAssets().open(dir + "/audio.raw");

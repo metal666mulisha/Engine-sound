@@ -19,4 +19,5 @@ public final class Live {
     public static volatile boolean gps = false;
     public static volatile boolean calibrated = false;
     public static volatile boolean muted = false;
+    public static volatile int audioLatencyMs = 0;
 }

@@ -259,6 +259,7 @@ public class MainActivity extends Activity {
             else if (!Live.gps) s = "Waiting for GPS…";
             else if (!Live.calibrated) s = "GPS OK · learning phone direction…";
             else s = "GPS OK · Motion locked";
+            if (Live.audioLatencyMs > 0) s += " · " + Live.audioLatencyMs + " ms audio";
             if (Live.muted) s = "Paused (phone call / other audio)";
             statusText.setText(s);
             startBtn.setText("STOP");

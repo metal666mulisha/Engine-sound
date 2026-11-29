@@ -15,6 +15,7 @@ public final class EngineProfile {
     public final double noise;          // intake / turbulence noise level
     public final double crackle;        // overrun pop strength
     public final boolean turbo;
+    public final boolean supercharger;
     public final double idleRpm, redline;
     public final double gain;           // output normalisation
     public String sampleOn, sampleOff;  // asset folders for recorded engines (null = synth)
@@ -24,6 +25,16 @@ public final class EngineProfile {
                          double lpBase, double lpLoad, double lpRpm, double drive,
                          double jitter, double noise, double crackle, boolean turbo,
                          double idleRpm, double redline, double gainIn) {
+        this(name, cylinders, fireAngles, bank, pulseFreq, pulseDecay, formants,
+                lpBase, lpLoad, lpRpm, drive, jitter, noise, crackle, turbo, false,
+                idleRpm, redline, gainIn);
+    }
+
+    public EngineProfile(String name, int cylinders, double[] fireAngles, int[] bank,
+                         double[] pulseFreq, double pulseDecay, double[][] formants,
+                         double lpBase, double lpLoad, double lpRpm, double drive,
+                         double jitter, double noise, double crackle, boolean turbo,
+                         boolean supercharger, double idleRpm, double redline, double gainIn) {
         this.name = name;
         this.cylinders = cylinders;
         this.fireAngles = fireAngles;
@@ -39,16 +50,18 @@ public final class EngineProfile {
         this.noise = noise;
         this.crackle = crackle;
         this.turbo = turbo;
+        this.supercharger = supercharger;
         this.idleRpm = idleRpm;
         this.redline = redline;
         this.gain = gainIn * 0.62;
     }
 
     /** A recorded engine: rpm range for the virtual gearbox plus asset folders. */
-    private static EngineProfile recorded(String name, String on, String off, double idle, double redline) {
-        EngineProfile p = new EngineProfile(name, 8, even(8), new int[8], new double[]{200, 200}, 0.003,
+    private static EngineProfile recorded(String name, int cylinders, String on, String off, double idle, double redline) {
+        EngineProfile p = new EngineProfile(name, cylinders, even(cylinders), new int[cylinders],
+            new double[]{200, 200}, 0.003,
             new double[][]{{100, 1, 1}, {400, 2, 0.5}, {1200, 3, 0.2}}, 1000, 2000, 1000, 1.5, 0.1, 0.1, 1.0,
-            false, idle, redline, 1.0);
+            false, false, idle, redline, 1.0);
         p.sampleOn = on;
         p.sampleOff = off;
         return p;
@@ -69,8 +82,13 @@ public final class EngineProfile {
     }
 
     public static final EngineProfile[] ALL = {
-        recorded("Real V8 (Ford GT recording)", "v8_on", null, 800, 5200),
-        recorded("Real 5-cyl (Volvo S60 recording)", "i5_on", "i5_off", 850, 6200),
+        recorded("Real V8 (Ford GT recording)", 8, "v8_on", null, 800, 5200),
+        recorded("Real 5-cyl (Volvo S60 recording)", 5, "i5_on", "i5_off", 850, 6200),
+        // Supercharged Aussie Muscle V8 (LSA / Hellcat style): cammed crossplane V8 + linear blower whine.
+        new EngineProfile("Supercharged V8 (LSA)", 8, even(8), new int[]{0, 1, 1, 0, 1, 0, 0, 1},
+            new double[]{182, 218}, 0.0032,
+            new double[][]{{82, 1.1, 1.05}, {360, 2.0, 0.48}, {1200, 2.8, 0.24}},
+            720, 2800, 1800, 2.0, 0.42, 0.24, 1.15, false, true, 700, 6600, 1.0),
         // Crossplane V8: firing order 1-8-4-3-6-5-7-2, uneven bank sequence gives the burble.
         new EngineProfile("Muscle V8", 8, even(8), new int[]{0, 1, 1, 0, 1, 0, 0, 1},
             new double[]{190, 225}, 0.0030,

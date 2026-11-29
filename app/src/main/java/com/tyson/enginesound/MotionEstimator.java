@@ -47,8 +47,8 @@ public final class MotionEstimator {
         } else {
             raw = gpsDvdt;
         }
-        // Fast attack (25 ms) so throttle push responds immediately, smooth release (55 ms) to damp road chatter
-        double tau = Math.abs(raw) > Math.abs(accel) ? 0.025 : 0.055;
+        // Ultra-fast attack (14 ms) so pedal push feels instantaneous, 45 ms release to damp road chatter
+        double tau = Math.abs(raw) > Math.abs(accel) ? 0.014 : 0.045;
         double k = 1 - Math.exp(-dt / tau);
         accel += (raw - accel) * k;
 
@@ -67,7 +67,7 @@ public final class MotionEstimator {
         if (lastGpsSpeed >= 0 && dt > 0.3 && dt < 3.0) {
             double dvdt = (gpsSpeed - lastGpsSpeed) / dt;
             gpsDvdt = dvdt;
-            if (Math.abs(dvdt) > 0.45 && hCount > 5) {
+            if (Math.abs(dvdt) > 0.40 && hCount > 5) {
                 double sign = Math.signum(dvdt);
                 double w = Math.min(3.5, Math.abs(dvdt));
                 double decay = isCalibrated() ? 0.94 : 0.90;
@@ -85,15 +85,15 @@ public final class MotionEstimator {
         if (!isCalibrated()) {
             speed = gpsSpeed;
         } else {
-            // GPS speed lags reality by ~0.3 s; project forward with live accel so speed never jumps backward
-            double leadSpeed = Math.max(0, gpsSpeed + accel * 0.30);
-            double blend = Math.abs(accel) > 0.6 ? 0.25 : 0.55;
+            // GPS speed lags reality by ~0.35 s; project forward with live accel so speed never jumps backward
+            double leadSpeed = Math.max(0, gpsSpeed + accel * 0.35);
+            double blend = Math.abs(accel) > 0.5 ? 0.22 : 0.55;
             speed += (leadSpeed - speed) * blend;
-            if (gpsSpeed < 0.4 && Math.abs(accel) < 0.35) speed = 0;
+            if (gpsSpeed < 0.4 && Math.abs(accel) < 0.30) speed = 0;
         }
     }
 
-    public synchronized boolean isCalibrated() { return confidence > 2.2; }
+    public synchronized boolean isCalibrated() { return confidence > 2.0; }
     public synchronized boolean hasGps() { return gpsOk; }
     public synchronized double getSpeed() { return speed; }
     public synchronized double getAccel() { return accel; }
