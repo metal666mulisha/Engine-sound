@@ -427,7 +427,8 @@ public class MainActivity extends Activity {
             demoBtn.setText("DEMO");
         }
         latencyText.setText(Live.running && Live.audioLatencyMs > 0
-                ? "Measured output delay: " + Live.audioLatencyMs + " ms" + (Live.latencyComp ? " (compensated)" : "")
+                ? "Measured output delay: " + Live.audioLatencyMs + " ms" + (Live.bluetoothOut ? " via Bluetooth" : "")
+                    + (Live.latencyComp ? " (compensated)" : "")
                 : "Predicts ahead by the measured Bluetooth delay so revs line up with the car.");
         if (Live.useObd) {
             String o = !Live.running ? "Starts with the engine." : (Live.obdLive ? "OBD: live car data" : Live.obdStatus);

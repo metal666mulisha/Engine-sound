@@ -19,9 +19,11 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioRouting;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.media.MediaMetadata;
@@ -288,7 +290,8 @@ public class EngineService extends Service implements SensorEventListener, Locat
         int nativeBurst = getNativeIntProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER, 192);
         final int block = Math.max(96, Math.min(512, nativeBurst));
         int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
-        int bufBytes = Math.max(minBuf, block * 2 * 4 * 4);
+        // room for up to ~250 ms; how much of it is actually used depends on the output (below)
+        int bufBytes = Math.max(minBuf, (int) (sr * 0.25) * 2 * 4);
 
         AudioAttributes attrs = new AudioAttributes.Builder()
                 .setUsage(mixMode ? AudioAttributes.USAGE_GAME : AudioAttributes.USAGE_MEDIA)
@@ -306,10 +309,15 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build();
 
-        // keep only 2 bursts queued; grow automatically if the phone ever underruns
-        int activeBursts = 2;
-        int capFrames = track.getBufferCapacityInFrames();
-        if (capFrames > 0) track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+        // Phone speaker: keep only 2 bursts queued for minimum delay.  Bluetooth: Android pulls
+        // audio for A2DP in ~20 ms+ chunks, so a tiny queue runs dry every cycle = crackling.
+        // Bluetooth already adds ~150-250 ms, so a 60 ms queue costs little and the delay
+        // compensation measures and hides it.  Any underrun grows the queue further.
+        final int capFrames = Math.max(block * 2, track.getBufferCapacityInFrames());
+        routeChanged = true;
+        track.addOnRoutingChangedListener((AudioRouting.OnRoutingChangedListener) r -> routeChanged = true, main);
+        int activeFrames = block * 2;
+        long nextRouteCheck = 0;
         int lastUnderruns = track.getUnderrunCount();
 
         new Thread(() -> {   // pre-load recorded banks so switching engines never glitches
@@ -414,13 +422,27 @@ public class EngineService extends Service implements SensorEventListener, Locat
             track.write(buf, 0, block * 2, AudioTrack.WRITE_BLOCKING);
             framesWritten += block;
 
-            // grow the buffer by one burst (max 4) only if an underrun ever happens
-            if (activeBursts < 4) {
-                int underruns = track.getUnderrunCount();
-                if (underruns > lastUnderruns) {
-                    lastUnderruns = underruns;
-                    activeBursts++;
-                    if (capFrames > 0) track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+            if (routeChanged && now >= nextRouteCheck) {
+                routeChanged = false;
+                AudioDeviceInfo dev = track.getRoutedDevice();
+                if (dev == null) {              // not routed yet: play safe, look again shortly
+                    routeChanged = true;
+                    nextRouteCheck = now + 500;
+                }
+                boolean bt = dev == null || isBluetooth(dev);
+                Live.bluetoothOut = bt;
+                activeFrames = Math.min(capFrames, bt ? roundUp((int) (sr * 0.060), block) : block * 2);
+                track.setBufferSizeInFrames(activeFrames);
+                lastUnderruns = track.getUnderrunCount();
+            }
+            // any underrun (= a click) grows the queue: 1 burst on the speaker, 20 ms on Bluetooth
+            int underruns = track.getUnderrunCount();
+            if (underruns > lastUnderruns) {
+                lastUnderruns = underruns;
+                if (activeFrames < capFrames) {
+                    int step = Live.bluetoothOut ? roundUp((int) (sr * 0.020), block) : block;
+                    activeFrames = Math.min(capFrames, activeFrames + step);
+                    track.setBufferSizeInFrames(activeFrames);
                 }
             }
 
@@ -457,6 +479,18 @@ public class EngineService extends Service implements SensorEventListener, Locat
         track.stop();
         track.release();
     }
+
+    private volatile boolean routeChanged;
+
+    private static boolean isBluetooth(AudioDeviceInfo d) {
+        if (d == null) return false;
+        int t = d.getType();
+        if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true;
+        return Build.VERSION.SDK_INT >= 31
+                && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER);
+    }
+
+    private static int roundUp(int frames, int block) { return ((frames + block - 1) / block) * block; }
 
     private EngineVoice makeVoice(int sr, EngineProfile p) {
         if (p.isRecorded()) {
