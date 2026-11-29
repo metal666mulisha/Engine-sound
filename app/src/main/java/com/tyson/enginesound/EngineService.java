@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -21,20 +22,33 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+
 public class EngineService extends Service implements SensorEventListener, LocationListener {
     public static final String ACTION_STOP = "com.tyson.enginesound.STOP";
+    public static final String ACTION_UP = "com.tyson.enginesound.UP";
+    public static final String ACTION_DOWN = "com.tyson.enginesound.DOWN";
+    public static final String ACTION_PAUSE = "com.tyson.enginesound.PAUSE";
     private static final String CHANNEL = "engine";
     private static final int NOTIF_ID = 1;
+    private static final long PADDLE_HOLD_MS = 8000;   // auto box: paddle press = manual for a while
 
     private final MotionEstimator motion = new MotionEstimator();
     private SensorManager sensors;
@@ -43,22 +57,33 @@ public class EngineService extends Service implements SensorEventListener, Locat
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
+    private MediaSession session;
     private Thread audioThread;
     private volatile boolean audioRunning;
+    private ObdCanReader obd;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile long paddleUntil;
+    private boolean mixMode;
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        String a = intent != null ? intent.getAction() : null;
+        if (ACTION_STOP.equals(a)) {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (ACTION_UP.equals(a)) { paddle(1); return START_STICKY; }
+        if (ACTION_DOWN.equals(a)) { paddle(-1); return START_STICKY; }
+        if (ACTION_PAUSE.equals(a)) { Live.paused = !Live.paused; updateSession(true); return START_STICKY; }
         if (Live.running) return START_STICKY;
 
+        mixMode = Live.mixWithMusic;
         startInForeground();
         Live.running = true;
+        Live.paused = false;
         motion.reset();
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -67,30 +92,49 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
         startSensors();
         startLocation();
-        requestAudioFocus();
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (!mixMode) {
+            requestAudioFocus();
+            startMediaSession();
+        }
+        startObd();
         startAudio();
         return START_STICKY;
+    }
+
+    // ---------------------------------------------------------------- notification
+
+    private Notification buildNotification() {
+        EngineProfile p = EngineProfile.ALL[Live.profileIndex];
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle(p.name)
+                .setContentText(Live.paused ? "Paused" : (Live.manual ? "Manual · steering wheel shifts" : "Automatic"))
+                .setContentIntent(open)
+                .setOngoing(true)
+                .addAction(action(R.drawable.ic_down, "Down", ACTION_DOWN, 2))
+                .addAction(action(R.drawable.ic_pause, Live.paused ? "Play" : "Pause", ACTION_PAUSE, 3))
+                .addAction(action(R.drawable.ic_up, "Up", ACTION_UP, 4))
+                .addAction(action(R.drawable.ic_stop, "Stop", ACTION_STOP, 1));
+        Notification.MediaStyle style = new Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2);
+        if (session != null) style.setMediaSession(session.getSessionToken());
+        b.setStyle(style);
+        return b.build();
+    }
+
+    private Notification.Action action(int icon, String title, String act, int code) {
+        PendingIntent pi = PendingIntent.getService(this, code,
+                new Intent(this, EngineService.class).setAction(act), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), title, pi).build();
     }
 
     private void startInForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Engine sound", NotificationManager.IMPORTANCE_LOW);
         nm.createNotificationChannel(ch);
-
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, EngineService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
-
-        Notification n = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle("Engine Sound running")
-                .setContentText(EngineProfile.ALL[Live.profileIndex].name)
-                .setContentIntent(open)
-                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
-                .setOngoing(true)
-                .build();
-
+        Notification n = buildNotification();
         if (Build.VERSION.SDK_INT >= 29) {
             int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
             if (hasLocationPermission()) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
@@ -99,6 +143,65 @@ public class EngineService extends Service implements SensorEventListener, Locat
             startForeground(NOTIF_ID, n);
         }
     }
+
+    private void refreshNotification() {
+        if (!Live.running) return;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.notify(NOTIF_ID, buildNotification());
+    }
+
+    // ---------------------------------------------------------------- media session (steering wheel)
+
+    private void paddle(int dir) {
+        Live.shift(dir);
+        paddleUntil = SystemClock.elapsedRealtime() + PADDLE_HOLD_MS;
+    }
+
+    private void startMediaSession() {
+        session = new MediaSession(this, "EngineSound");
+        session.setCallback(new MediaSession.Callback() {
+            @Override public void onSkipToNext() { paddle(1); }
+            @Override public void onSkipToPrevious() { paddle(-1); }
+            @Override public void onFastForward() { paddle(1); }
+            @Override public void onRewind() { paddle(-1); }
+            @Override public void onPlay() { Live.paused = false; updateSession(true); }
+            @Override public void onPause() { Live.paused = true; updateSession(true); }
+            @Override public void onStop() { stopSelf(); }
+        }, main);
+        session.setActive(true);
+        updateSession(true);
+    }
+
+    private int shownGear = -1;
+    private boolean shownManual, shownPaused;
+
+    /** Pushes engine / gear to the car's screen (Bluetooth now-playing). */
+    private void updateSession(boolean force) {
+        if (session == null) return;
+        int g = Live.gear;
+        boolean man = Live.manualActive;
+        if (!force && g == shownGear && man == shownManual && Live.paused == shownPaused) return;
+        shownGear = g;
+        shownManual = man;
+        shownPaused = Live.paused;
+        EngineProfile p = EngineProfile.ALL[Live.profileIndex];
+        String gearTxt = g == 0 ? "N" : String.valueOf(g);
+        session.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, p.name)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Gear " + gearTxt + (man ? " · manual" : " · auto"))
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, "Engine Sound")
+                .build());
+        session.setPlaybackState(new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE
+                        | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                        | PlaybackState.ACTION_STOP)
+                .setState(Live.paused ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_PLAYING,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .build());
+        if (force) refreshNotification();
+    }
+
+    // ---------------------------------------------------------------- inputs
 
     private boolean hasLocationPermission() {
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -111,7 +214,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
         Handler h = new Handler(sensorThread.getLooper());
         Sensor lin = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         Sensor grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
-        // SENSOR_DELAY_FASTEST with maxReportLatencyUs=0 disables FIFO batching for minimal sensor lag
+        // fastest rate with no FIFO batching for minimal sensor lag
         if (grav != null) sensors.registerListener(this, grav, SensorManager.SENSOR_DELAY_FASTEST, 0, h);
         if (lin != null) sensors.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, 0, h);
     }
@@ -125,22 +228,37 @@ public class EngineService extends Service implements SensorEventListener, Locat
         } catch (Exception ignored) { }
     }
 
+    private void startObd() {
+        Live.obdLive = false;
+        Live.obdStatus = "";
+        if (!Live.useObd || Live.obdAddress == null) return;
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            Live.obdStatus = "OBD: Bluetooth permission needed";
+            return;
+        }
+        obd = new ObdCanReader(Live.obdAddress);
+        obd.start();
+    }
+
     private void requestAudioFocus() {
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build();
         focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
+                .setWillPauseWhenDucked(false)
                 .setOnAudioFocusChangeListener(change -> {
-                    // phone calls etc. mute us; we come back when they finish
+                    // phone calls / navigation prompts mute us; we come back when they finish
                     Live.muted = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
                             || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
                 })
                 .build();
         audioManager.requestAudioFocus(focusRequest);
     }
+
+    // ---------------------------------------------------------------- audio
 
     private void startAudio() {
         audioRunning = true;
@@ -166,17 +284,18 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
         if (sr <= 0) sr = 48000;
 
-        // Match hardware burst size (typically 192 or 240 frames = 4-5 ms) + STEREO to unlock Android's FastMixer
+        // match the hardware burst size (typically 192 or 240 frames) for the fast mixer path
         int nativeBurst = getNativeIntProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER, 192);
-        final int block = Math.max(128, Math.min(512, nativeBurst));
+        final int block = Math.max(96, Math.min(512, nativeBurst));
         int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_FLOAT);
         int bufBytes = Math.max(minBuf, block * 2 * 4 * 4);
 
+        AudioAttributes attrs = new AudioAttributes.Builder()
+                .setUsage(mixMode ? AudioAttributes.USAGE_GAME : AudioAttributes.USAGE_MEDIA)
+                .setContentType(mixMode ? AudioAttributes.CONTENT_TYPE_SONIFICATION : AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build();
         AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_GAME)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build())
+                .setAudioAttributes(attrs)
                 .setAudioFormat(new AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                         .setSampleRate(sr)
@@ -187,89 +306,153 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build();
 
-        // Clamp active buffer to 2 native bursts (~8-10 ms) with automatic underrun protection
+        // keep only 2 bursts queued; grow automatically if the phone ever underruns
         int activeBursts = 2;
         int capFrames = track.getBufferCapacityInFrames();
-        if (capFrames > 0) {
-            track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
-        }
-        Live.audioLatencyMs = (int) Math.round(track.getBufferSizeInFrames() * 1000.0 / sr);
+        if (capFrames > 0) track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
         int lastUnderruns = track.getUnderrunCount();
 
-        // Pre-warm recorded banks on a background thread so profile switches never glitch
-        new Thread(() -> {
+        new Thread(() -> {   // pre-load recorded banks so switching engines never glitches
             for (EngineProfile ep : EngineProfile.ALL) {
                 if (ep.isRecorded()) {
-                    try {
-                        loadBank(ep.sampleOn);
-                        if (ep.sampleOff != null) loadBank(ep.sampleOff);
-                    } catch (Exception ignored) { }
+                    try { loadBank(ep.cycleBank); } catch (Exception ignored) { }
                 }
             }
         }, "bank-preload").start();
 
         int profileIdx = Live.profileIndex;
         EngineProfile profile = EngineProfile.ALL[profileIdx];
-        EngineVoice synth = makeVoice(sr, profile);
+        EngineVoice voice = makeVoice(sr, profile);
         Drivetrain drive = new Drivetrain(profile);
+        MasterBus bus = new MasterBus(sr);
         float[] buf = new float[block * 2];
         double dt = block / (double) sr;
         double fade = 0;
+        long framesWritten = 0;
+        AudioTimestamp ts = new AudioTimestamp();
+        long nextLatencyCheck = 0;
+        double latencySec = 0.15;
+        double obdSpeedPrev = -1, obdAccel = 0;
+        long lastSessionUpdate = 0;
 
         track.play();
         while (audioRunning) {
             if (Live.profileIndex != profileIdx) {
                 profileIdx = Live.profileIndex;
                 profile = EngineProfile.ALL[profileIdx];
-                synth = makeVoice(sr, profile);
+                voice = makeVoice(sr, profile);
                 drive.setProfile(profile);
+                main.post(() -> updateSession(true));
             }
 
-            double speed, accel, rev;
+            // ---- inputs: demo, Tesla CAN (OBD) or phone sensors
+            double speed, accel, throttle, regen, rev = Live.rev;
             long demoStart = Live.demoStartMs;
+            ObdCanReader o = obd;
             if (demoStart != 0) {
                 double t = (SystemClock.elapsedRealtime() - demoStart) / 1000.0;
                 if (t > DemoDrive.LENGTH) { Live.demoStartMs = 0; t = DemoDrive.LENGTH; }
                 double[] d = DemoDrive.at(t);
-                speed = d[0]; accel = d[1]; rev = Math.max(d[2], Live.rev);
+                speed = d[0];
+                accel = d[1];
+                rev = Math.max(d[2], rev);
+                throttle = Math.max(0, accel) / 3.5;
+                regen = accel < -0.22 ? Math.min(1, -accel / 2.6) : 0;
+            } else if (o != null && o.pedalFresh()) {
+                boolean canSpeed = o.speedFresh();
+                speed = canSpeed ? o.speedMs() : motion.getSpeed();
+                if (canSpeed) {
+                    if (obdSpeedPrev >= 0) {
+                        double a = (speed - obdSpeedPrev) / dt;
+                        obdAccel += (a - obdAccel) * 0.04;
+                    }
+                    obdSpeedPrev = speed;
+                    accel = obdAccel;
+                } else {
+                    accel = motion.getAccel();
+                }
+                double fullPedal = 0.35 + 0.65 * Math.max(0, Math.min(1, (Live.fullAccel - 1.0) / 7.0));
+                throttle = Math.min(1, o.pedal() / fullPedal);
+                int g = o.gear();
+                if (g == ObdCanReader.GEAR_P || g == ObdCanReader.GEAR_N) {
+                    speed = 0;                      // revving in Park: pedal = rev
+                    rev = Math.max(rev, throttle);
+                }
+                if (o.torqueFresh() && o.torqueNm() < 0) regen = Math.min(1, -o.torqueNm() / 160.0);
+                else regen = accel < -0.22 ? Math.min(1, -accel / 2.6) : 0;
+                if (o.brake()) regen = Math.max(regen, 0.6);
             } else {
                 speed = motion.getSpeed();
                 accel = motion.getAccel();
-                rev = Live.rev;
+                throttle = Math.max(0, accel) / Live.fullAccel;
+                regen = accel < -0.22 ? Math.min(1, -accel / 2.6) : 0;
             }
 
-            drive.update(dt, speed, accel, Live.fullAccel, rev);
+            // ---- gearbox
+            long now = SystemClock.elapsedRealtime();
+            drive.manual = Live.manual || now < paddleUntil;
+            int req = Live.shiftRequests.getAndSet(0);
+            if (req != 0) {
+                if (!Live.manual) paddleUntil = now + PADDLE_HOLD_MS;
+                drive.manual = true;
+                drive.requestShift(req);
+            }
+            drive.leadSec = Live.latencyComp ? Math.max(0.06, Math.min(0.32, latencySec)) : 0.06;
+            drive.update(dt, speed, accel, throttle, regen, rev);
             double shiftPop = drive.consumeShiftPop();
-            if (shiftPop > 0) synth.triggerPop(shiftPop);
-            synth.setTarget(drive.rpm, drive.load);
+            if (shiftPop > 0) voice.triggerPop(shiftPop);
+            voice.setTarget(drive.rpm, drive.load);
 
-            // fast fade in on start, smooth mute on phone calls
-            double targetFade = Live.muted ? 0 : 1;
+            // ---- render
+            double targetFade = (Live.muted || Live.paused) ? 0 : 1;
             fade += (targetFade - fade) * 0.20;
-            synth.setVolume(Live.volume * fade);
-            synth.renderStereo(buf, block);
+            voice.setVolume(Live.volume * fade);
+            voice.renderStereo(buf, block);
+            bus.setTone(Live.bassDb, Live.trebleDb);
+            bus.setPerspective(Live.perspective);
+            bus.process(buf, block, profile.loudness);
             track.write(buf, 0, block * 2, AudioTrack.WRITE_BLOCKING);
+            framesWritten += block;
 
-            // Auto-grow buffer by 1 burst (max 4) only if an underrun ever occurs
+            // grow the buffer by one burst (max 4) only if an underrun ever happens
             if (activeBursts < 4) {
                 int underruns = track.getUnderrunCount();
                 if (underruns > lastUnderruns) {
                     lastUnderruns = underruns;
                     activeBursts++;
-                    if (capFrames > 0) {
-                        track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
-                        Live.audioLatencyMs = (int) Math.round(track.getBufferSizeInFrames() * 1000.0 / sr);
+                    if (capFrames > 0) track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+                }
+            }
+
+            // measure the real output latency (includes Bluetooth on Android 9+)
+            if (now >= nextLatencyCheck) {
+                nextLatencyCheck = now + 500;
+                if (track.getTimestamp(ts)) {
+                    double ahead = (framesWritten - ts.framePosition) / (double) sr;
+                    double since = (System.nanoTime() - ts.nanoTime) / 1e9;
+                    double lat = ahead - since;
+                    if (lat > 0.005 && lat < 1.0) {
+                        latencySec += (lat - latencySec) * 0.3;
+                        Live.audioLatencyMs = (int) Math.round(latencySec * 1000);
                     }
                 }
             }
 
             Live.speedKmh = speed * 3.6;
             Live.accel = accel;
+            Live.throttle = throttle;
             Live.rpm = drive.rpm;
             Live.gear = drive.gear;
+            Live.manualActive = drive.manual;
             Live.load = drive.load;
+            Live.limiter = drive.limiterHit;
             Live.gps = motion.hasGps();
             Live.calibrated = motion.isCalibrated();
+
+            if (session != null && now - lastSessionUpdate > 250) {
+                lastSessionUpdate = now;
+                main.post(() -> updateSession(false));
+            }
         }
         track.stop();
         track.release();
@@ -278,30 +461,29 @@ public class EngineService extends Service implements SensorEventListener, Locat
     private EngineVoice makeVoice(int sr, EngineProfile p) {
         if (p.isRecorded()) {
             try {
-                SampleBank on = loadBank(p.sampleOn);
-                SampleBank off = p.sampleOff != null ? loadBank(p.sampleOff) : null;
-                return new SampleEngine(sr, on, off, p.cylinders);
+                return new CycleEngine(sr, loadBank(p.cycleBank), p);
             } catch (Exception e) {
-                android.util.Log.e("EngineSound", "could not load samples", e);
-                return new EngineSynth(sr, EngineProfile.ALL[2]);
+                android.util.Log.e("EngineSound", "could not load " + p.cycleBank, e);
+                return new EngineSynth(sr, EngineProfile.ALL[EngineProfile.indexOf("Muscle V8")]);
             }
         }
         return new EngineSynth(sr, p);
     }
 
-    private final java.util.HashMap<String, SampleBank> bankCache = new java.util.HashMap<>();
+    private final HashMap<String, CycleBank> bankCache = new HashMap<>();
 
-    private synchronized SampleBank loadBank(String dir) throws java.io.IOException {
-        SampleBank b = bankCache.get(dir);
+    private synchronized CycleBank loadBank(String name) throws IOException {
+        CycleBank b = bankCache.get(name);
         if (b == null) {
-            try (java.io.InputStream a = getAssets().open(dir + "/audio.raw");
-                 java.io.InputStream m = getAssets().open(dir + "/rpm.txt")) {
-                b = new SampleBank(a, m);
+            try (InputStream in = getAssets().open("cyc/" + name + ".bin")) {
+                b = new CycleBank(in);
             }
-            bankCache.put(dir, b);
+            bankCache.put(name, b);
         }
         return b;
     }
+
+    // ---------------------------------------------------------------- sensor callbacks
 
     @Override
     public void onSensorChanged(SensorEvent e) {
@@ -328,14 +510,23 @@ public class EngineService extends Service implements SensorEventListener, Locat
         if (audioThread != null) {
             try { audioThread.join(500); } catch (InterruptedException ignored) { }
         }
+        if (obd != null) obd.stop();
+        obd = null;
         if (sensors != null) sensors.unregisterListener(this);
         if (locations != null) locations.removeUpdates(this);
         if (sensorThread != null) sensorThread.quitSafely();
         if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+        if (session != null) {
+            session.setActive(false);
+            session.release();
+            session = null;
+        }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         Live.running = false;
         Live.demoStartMs = 0;
         Live.muted = false;
+        Live.paused = false;
+        Live.obdLive = false;
         super.onDestroy();
     }
 }

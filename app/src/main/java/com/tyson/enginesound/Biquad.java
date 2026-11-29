@@ -1,6 +1,6 @@
 package com.tyson.enginesound;
 
-/** RBJ biquad filter (bandpass / lowpass / highpass). */
+/** RBJ biquad filter (bandpass / lowpass / highpass / shelves / peaking). */
 public final class Biquad {
     private double b0, b1, b2, a1, a2;
     private double x1, x2, y1, y2;
@@ -57,6 +57,21 @@ public final class Biquad {
         b2 = a * ((a + 1) - (a - 1) * cos - 2 * s) / a0;
         a1 = -2 * ((a - 1) + (a + 1) * cos) / a0;
         a2 = ((a + 1) + (a - 1) * cos - 2 * s) / a0;
+    }
+
+    public void highShelf(double sr, double freq, double gainDb) {
+        freq = clampFreq(sr, freq);
+        double a = Math.pow(10, gainDb / 40.0);
+        double w = 2 * Math.PI * freq / sr;
+        double cos = Math.cos(w);
+        double sin = Math.sin(w);
+        double s = Math.sqrt(a) * sin; // Q = 0.7071 shelf slope
+        double a0 = (a + 1) - (a - 1) * cos + 2 * s;
+        b0 = a * ((a + 1) + (a - 1) * cos + 2 * s) / a0;
+        b1 = -2 * a * ((a - 1) + (a + 1) * cos) / a0;
+        b2 = a * ((a + 1) + (a - 1) * cos - 2 * s) / a0;
+        a1 = 2 * ((a - 1) - (a + 1) * cos) / a0;
+        a2 = ((a + 1) - (a - 1) * cos - 2 * s) / a0;
     }
 
     public void peaking(double sr, double freq, double q, double gainDb) {

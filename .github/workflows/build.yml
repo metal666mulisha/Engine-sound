@@ -2,8 +2,8 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ['sounds/**', 'tools/**', '.github/workflows/fetch-sounds.yml']
+    branches: ['**']
+    paths-ignore: ['sounds/**', 'tools/**', '.github/workflows/fetch-sounds.yml', 'README.md']
   workflow_dispatch:
 
 permissions:
@@ -25,21 +25,37 @@ jobs:
           gradle-version: '8.14.3'
 
       - name: Build
-        run: gradle --no-daemon :app:assembleRelease
+        run: |
+          set -o pipefail
+          gradle --no-daemon :app:assembleRelease 2>&1 | tee build.log
+
+      - name: Report build errors as annotations
+        if: failure()
+        run: |
+          grep -E "error:|e: |What went wrong|Execution failed|AAPT|Exception" -A 2 build.log | head -40 | while IFS= read -r l; do
+            echo "::error::${l//%/%25}"
+          done
 
       - name: Rename APK
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/EngineSound.apk
 
-      - name: Publish to "latest" release
+      # main -> "latest" release.  Any other branch -> "preview" pre-release, so new
+      # versions can be tried on the phone before they replace the main build.
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/EngineSound.apk \
-            --title "Engine Sound build ${{ github.run_number }}" \
-            --notes "Tap EngineSound.apk below to download and install. Build ${{ github.run_number }} from commit ${{ github.sha }}."
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then
+            TAG=latest; TITLE="Engine Sound build ${{ github.run_number }}"; PRE=""
+          else
+            TAG=preview; TITLE="Engine Sound PREVIEW build ${{ github.run_number }} (${GITHUB_REF_NAME})"; PRE="--prerelease"
+          fi
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" out/EngineSound.apk --target "${{ github.sha }}" $PRE \
+            --title "$TITLE" \
+            --notes "Tap EngineSound.apk below to download and install. Build ${{ github.run_number }} from ${GITHUB_REF_NAME} @ ${{ github.sha }}."
 
       - uses: actions/upload-artifact@v4
         with:
