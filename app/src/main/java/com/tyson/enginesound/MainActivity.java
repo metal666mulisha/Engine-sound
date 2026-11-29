@@ -243,7 +243,7 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             refresh();
-            ui.postDelayed(this, 80);
+            ui.postDelayed(this, 40);
         }
     };
 

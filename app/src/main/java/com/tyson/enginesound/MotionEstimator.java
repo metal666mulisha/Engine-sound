@@ -41,10 +41,15 @@ public final class MotionEstimator {
         if (isCalibrated()) {
             double n = Math.sqrt(dot(fwdAcc, fwdAcc));
             raw = (hx * fwdAcc[0] + hy * fwdAcc[1] + hz * fwdAcc[2]) / n;
+            // clamp road-bump spikes without slowing down real acceleration
+            if (raw > 14.0) raw = 14.0;
+            else if (raw < -14.0) raw = -14.0;
         } else {
             raw = gpsDvdt;
         }
-        double k = 1 - Math.exp(-dt / 0.18);
+        // Fast attack (25 ms) so throttle push responds immediately, smooth release (55 ms) to damp road chatter
+        double tau = Math.abs(raw) > Math.abs(accel) ? 0.025 : 0.055;
+        double k = 1 - Math.exp(-dt / tau);
         accel += (raw - accel) * k;
 
         if (isCalibrated() && gpsOk) {
@@ -62,13 +67,14 @@ public final class MotionEstimator {
         if (lastGpsSpeed >= 0 && dt > 0.3 && dt < 3.0) {
             double dvdt = (gpsSpeed - lastGpsSpeed) / dt;
             gpsDvdt = dvdt;
-            if (Math.abs(dvdt) > 0.7 && hCount > 5) {
+            if (Math.abs(dvdt) > 0.45 && hCount > 5) {
                 double sign = Math.signum(dvdt);
-                double w = Math.min(3, Math.abs(dvdt));
+                double w = Math.min(3.5, Math.abs(dvdt));
+                double decay = isCalibrated() ? 0.94 : 0.90;
                 for (int i = 0; i < 3; i++) {
-                    fwdAcc[i] = fwdAcc[i] * 0.97 + sign * w * hSum[i] / hCount;
+                    fwdAcc[i] = fwdAcc[i] * decay + sign * w * hSum[i] / hCount;
                 }
-                confidence = Math.min(50, confidence * 0.97 + w);
+                confidence = Math.min(50, confidence * decay + w);
             }
         }
         hSum[0] = hSum[1] = hSum[2] = 0; hCount = 0;
@@ -76,13 +82,18 @@ public final class MotionEstimator {
         lastGpsNs = timeNs;
         gpsOk = true;
 
-        // pull the fused speed toward GPS
-        speed += (gpsSpeed - speed) * 0.6;
-        if (gpsSpeed < 0.5 && Math.abs(accel) < 0.6) speed = 0;
-        if (!isCalibrated()) speed = gpsSpeed;
+        if (!isCalibrated()) {
+            speed = gpsSpeed;
+        } else {
+            // GPS speed lags reality by ~0.3 s; project forward with live accel so speed never jumps backward
+            double leadSpeed = Math.max(0, gpsSpeed + accel * 0.30);
+            double blend = Math.abs(accel) > 0.6 ? 0.25 : 0.55;
+            speed += (leadSpeed - speed) * blend;
+            if (gpsSpeed < 0.4 && Math.abs(accel) < 0.35) speed = 0;
+        }
     }
 
-    public synchronized boolean isCalibrated() { return confidence > 6; }
+    public synchronized boolean isCalibrated() { return confidence > 2.2; }
     public synchronized boolean hasGps() { return gpsOk; }
     public synchronized double getSpeed() { return speed; }
     public synchronized double getAccel() { return accel; }

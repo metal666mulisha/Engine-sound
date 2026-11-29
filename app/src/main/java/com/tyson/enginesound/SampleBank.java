@@ -66,13 +66,29 @@ public final class SampleBank {
 
     /** Picks a frame whose recorded rpm is close to the target. Returns {frame, rpmAtFrame}. */
     public void pick(double target, double[] out) {
+        pickNear(target, -1, out);
+    }
+
+    /**
+     * Picks a frame matching target RPM. When in the idle region and prevFrame is valid,
+     * walks forward sequentially through the idle recording (wrapping cleanly) instead of
+     * jumping randomly — preserving natural cylinder lope.
+     */
+    public void pickNear(double target, int prevFrame, double[] out) {
         int frame;
         if (target < minRpm && hasIdle()) {
-            frame = idleStart + rnd.nextInt(idleEnd - idleStart);
+            int span = idleEnd - idleStart;
+            if (prevFrame >= idleStart && prevFrame < idleEnd - 8 && span > 16) {
+                frame = prevFrame + 4; // advance ~40 ms naturally along idle recording
+            } else if (prevFrame >= idleEnd - 8 && span > 16) {
+                frame = idleStart + 4; // wrap cleanly to start of idle
+            } else {
+                frame = idleStart + rnd.nextInt(Math.max(1, span - 10));
+            }
         } else if (target <= minRpm) {
-            frame = rising ? sweepStart + rnd.nextInt(8) : sweepEnd - rnd.nextInt(8);
+            frame = rising ? sweepStart + 2 : sweepEnd - 2;
         } else if (target >= maxRpm) {
-            frame = rising ? sweepEnd - rnd.nextInt(8) : sweepStart + rnd.nextInt(8);
+            frame = rising ? sweepEnd - 2 : sweepStart + 2;
         } else {
             // binary search on the monotonic sweep
             int lo = sweepStart, hi = sweepEnd;
@@ -81,11 +97,17 @@ public final class SampleBank {
                 boolean below = rising ? rpm[mid] < target : rpm[mid] > target;
                 if (below) lo = mid; else hi = mid;
             }
-            frame = lo + rnd.nextInt(3) - 1;
+            frame = lo;
         }
         frame = Math.max(0, Math.min(rpm.length - 1, frame));
         out[0] = frame;
         out[1] = rpm[frame];
+    }
+
+    public double rpmAtSample(double samplePos) {
+        int frame = (int) Math.round(samplePos * 100.0 / sampleRate);
+        frame = Math.max(0, Math.min(rpm.length - 1, frame));
+        return rpm[frame];
     }
 
     public double frameToSample(double frame) { return frame * sampleRate / 100.0; }

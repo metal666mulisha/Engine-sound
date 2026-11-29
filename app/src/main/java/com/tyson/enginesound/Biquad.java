@@ -44,6 +44,35 @@ public final class Biquad {
         a2 = (1 - alpha) / a0;
     }
 
+    public void lowShelf(double sr, double freq, double gainDb) {
+        freq = clampFreq(sr, freq);
+        double a = Math.pow(10, gainDb / 40.0);
+        double w = 2 * Math.PI * freq / sr;
+        double cos = Math.cos(w);
+        double sin = Math.sin(w);
+        double s = Math.sqrt(a) * sin; // Q = 0.7071 shelf slope
+        double a0 = (a + 1) + (a - 1) * cos + 2 * s;
+        b0 = a * ((a + 1) - (a - 1) * cos + 2 * s) / a0;
+        b1 = 2 * a * ((a - 1) - (a + 1) * cos) / a0;
+        b2 = a * ((a + 1) - (a - 1) * cos - 2 * s) / a0;
+        a1 = -2 * ((a - 1) + (a + 1) * cos) / a0;
+        a2 = ((a + 1) + (a - 1) * cos - 2 * s) / a0;
+    }
+
+    public void peaking(double sr, double freq, double q, double gainDb) {
+        freq = clampFreq(sr, freq);
+        double a = Math.pow(10, gainDb / 40.0);
+        double w = 2 * Math.PI * freq / sr;
+        double cos = Math.cos(w);
+        double alpha = Math.sin(w) / (2 * q);
+        double a0 = 1 + alpha / a;
+        b0 = (1 + alpha * a) / a0;
+        b1 = -2 * cos / a0;
+        b2 = (1 - alpha * a) / a0;
+        a1 = -2 * cos / a0;
+        a2 = (1 - alpha / a) / a0;
+    }
+
     private static double clampFreq(double sr, double f) {
         return Math.max(10, Math.min(f, sr * 0.45));
     }

@@ -106,13 +106,14 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
     private void startSensors() {
         sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-        sensorThread = new HandlerThread("sensors");
+        sensorThread = new HandlerThread("sensors", Process.THREAD_PRIORITY_URGENT_DISPLAY);
         sensorThread.start();
         Handler h = new Handler(sensorThread.getLooper());
         Sensor lin = sensors.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION);
         Sensor grav = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
-        if (grav != null) sensors.registerListener(this, grav, SensorManager.SENSOR_DELAY_GAME, h);
-        if (lin != null) sensors.registerListener(this, lin, SensorManager.SENSOR_DELAY_GAME, h);
+        // SENSOR_DELAY_FASTEST with maxReportLatencyUs=0 disables FIFO batching for minimal sensor lag
+        if (grav != null) sensors.registerListener(this, grav, SensorManager.SENSOR_DELAY_FASTEST, 0, h);
+        if (lin != null) sensors.registerListener(this, lin, SensorManager.SENSOR_DELAY_FASTEST, 0, h);
     }
 
     @SuppressWarnings("MissingPermission")
@@ -127,8 +128,8 @@ public class EngineService extends Service implements SensorEventListener, Locat
     private void requestAudioFocus() {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
         focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
@@ -147,18 +148,34 @@ public class EngineService extends Service implements SensorEventListener, Locat
         audioThread.start();
     }
 
+    private int getNativeIntProperty(String key, int fallback) {
+        if (audioManager == null) return fallback;
+        try {
+            String v = audioManager.getProperty(key);
+            if (v != null) {
+                int parsed = Integer.parseInt(v);
+                if (parsed > 0) return parsed;
+            }
+        } catch (Exception ignored) { }
+        return fallback;
+    }
+
     private void audioLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
-        int sr = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
+        int sr = getNativeIntProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE,
+                AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC));
         if (sr <= 0) sr = 48000;
-        final int block = 256;
+
+        // Match hardware burst size (typically 192 or 240 frames = 4-5 ms) to unlock Android's fast-path mixer
+        int nativeBurst = getNativeIntProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER, 192);
+        final int block = Math.max(128, Math.min(512, nativeBurst));
         int minBuf = AudioTrack.getMinBufferSize(sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
         int bufBytes = Math.max(minBuf, block * 4 * 4);
 
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build())
                 .setAudioFormat(new AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
@@ -169,6 +186,14 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build();
+
+        // Clamp active buffer to 2 native bursts (~8-10 ms) with automatic underrun protection
+        int activeBursts = 2;
+        int capFrames = track.getBufferCapacityInFrames();
+        if (capFrames > 0) {
+            track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+        }
+        int lastUnderruns = track.getUnderrunCount();
 
         int profileIdx = Live.profileIndex;
         EngineProfile profile = EngineProfile.ALL[profileIdx];
@@ -201,14 +226,28 @@ public class EngineService extends Service implements SensorEventListener, Locat
             }
 
             drive.update(dt, speed, accel, Live.fullAccel, rev);
+            double shiftPop = drive.consumeShiftPop();
+            if (shiftPop > 0) synth.triggerPop(shiftPop);
             synth.setTarget(drive.rpm, drive.load);
 
-            // fade in on start, fade out when muted
+            // fast fade in on start, smooth mute on phone calls
             double targetFade = Live.muted ? 0 : 1;
-            fade += (targetFade - fade) * 0.05;
+            fade += (targetFade - fade) * 0.15;
             synth.setVolume(Live.volume * fade);
             synth.render(buf, block);
             track.write(buf, 0, block, AudioTrack.WRITE_BLOCKING);
+
+            // Auto-grow buffer by 1 burst (max 4) only if an underrun ever occurs
+            if (activeBursts < 4) {
+                int underruns = track.getUnderrunCount();
+                if (underruns > lastUnderruns) {
+                    lastUnderruns = underruns;
+                    activeBursts++;
+                    if (capFrames > 0) {
+                        track.setBufferSizeInFrames(Math.min(capFrames, block * activeBursts));
+                    }
+                }
+            }
 
             Live.speedKmh = speed * 3.6;
             Live.accel = accel;

@@ -15,7 +15,8 @@ public final class Drivetrain {
     public double load;
     public int gear;          // 0 = neutral
     private double shiftTimer, cooldown, limiterTimer;
-    private boolean limiterCut;
+    private boolean shiftIsDown, limiterCut;
+    private double pendingShiftPop;
 
     public Drivetrain(EngineProfile profile) { setProfile(profile); }
 
@@ -23,6 +24,16 @@ public final class Drivetrain {
         p = profile;
         rpm = p.idleRpm;
         gear = 0;
+        shiftTimer = 0;
+        shiftIsDown = false;
+        pendingShiftPop = 0;
+    }
+
+    /** Returns >0 once when an upshift ignition-cut pop should fire. */
+    public double consumeShiftPop() {
+        double v = pendingShiftPop;
+        pendingShiftPop = 0;
+        return v;
     }
 
     private double wheelRpm(int g, double speed) { return speed * RATIOS[g - 1] * K; }
@@ -41,57 +52,75 @@ public final class Drivetrain {
         double targetRpm;
         double targetLoad;
 
-        boolean stopped = speed < 0.8 && accel < 0.5;
+        boolean stopped = speed < 0.6 && accel < 0.25;
         if (stopped) {
             gear = 0;
             shiftTimer = 0;
+            shiftIsDown = false;
             targetRpm = idle + rev * (red - idle);
-            if (rev > 0.02) targetLoad = 0.2 + 0.8 * rev;
-            else targetLoad = rpm > idle + 600 ? -0.7 : 0.0;   // falling revs crackle
-            double up = 9000 * dt, down = 5500 * dt;
+            if (rev > 0.02) targetLoad = 0.25 + 0.75 * rev;
+            else targetLoad = rpm > idle + 550 ? -0.75 : 0.0;   // falling revs crackle
+            double up = 16000 * dt, down = 7500 * dt;
             rpm += clamp(targetRpm - rpm, -down, up);
         } else {
             if (gear == 0) gear = 1;
 
-            if (accel < -0.3) targetLoad = -clamp(-accel / 3.0, 0.15, 1);
-            else targetLoad = 0.12 + 0.88 * throttle;
+            if (accel < -0.25) targetLoad = -clamp(-accel / 2.8, 0.15, 1);
+            else targetLoad = 0.14 + 0.86 * throttle;
 
-            double upRpm = lerp(2600, red - 250, throttle);
-            double downRpm = lerp(1550, red * 0.45, throttle);
+            double upRpm = lerp(2600, red - 220, throttle);
+            double downRpm = lerp(1550, red * 0.46, throttle);
 
             if (shiftTimer <= 0 && cooldown <= 0) {
                 if (gear < RATIOS.length && wheelRpm(gear, speed) > upRpm) {
-                    gear++; shiftTimer = 0.16 + 0.1 * (1 - throttle); cooldown = 0.7;
+                    gear++;
+                    shiftIsDown = false;
+                    shiftTimer = 0.11 + 0.08 * (1 - throttle);
+                    cooldown = 0.55;
+                    if (throttle > 0.4) pendingShiftPop = 0.55 + 0.45 * throttle;
                 } else if (gear > 1 && wheelRpm(gear, speed) < downRpm) {
-                    gear--; shiftTimer = 0.12; cooldown = 0.7;
-                } else if (gear > 1 && throttle > 0.75 && wheelRpm(gear - 1, speed) < red * 0.82) {
-                    gear--; shiftTimer = 0.12; cooldown = 1.0;   // kickdown
+                    gear--;
+                    shiftIsDown = true;
+                    shiftTimer = 0.11;
+                    cooldown = 0.55;
+                } else if (gear > 1 && throttle > 0.70 && wheelRpm(gear - 1, speed) < red * 0.84) {
+                    gear--;
+                    shiftIsDown = true;
+                    shiftTimer = 0.11;
+                    cooldown = 0.85;   // kickdown
                 }
             }
 
             targetRpm = wheelRpm(gear, speed);
             if (gear == 1 && speed < 9) {
-                // clutch slip on launch
-                double slip = idle + throttle * 2800 * (1 - speed / 9);
+                // clutch slip on launch for immediate bite
+                double slip = idle + throttle * 3000 * (1 - speed / 9);
                 targetRpm = Math.max(targetRpm, slip);
             }
             targetRpm = Math.max(targetRpm, idle);
 
             if (shiftTimer > 0) {
                 shiftTimer -= dt;
-                targetLoad = Math.min(targetLoad, -0.25);   // ignition cut during shift
-                rpm += clamp(targetRpm - rpm, -14000 * dt, 14000 * dt);
+                if (shiftIsDown) {
+                    // rev-match throttle blip on downshift
+                    targetLoad = Math.max(targetLoad, 0.72);
+                    rpm += clamp(targetRpm - rpm, -12000 * dt, 22000 * dt);
+                } else {
+                    // crisp ignition cut on upshift
+                    targetLoad = Math.min(targetLoad, -0.55);
+                    rpm += clamp(targetRpm - rpm, -18000 * dt, 14000 * dt);
+                }
             } else {
-                rpm += clamp(targetRpm - rpm, -8000 * dt, 12000 * dt);
+                rpm += clamp(targetRpm - rpm, -9500 * dt, 16000 * dt);
             }
         }
 
         // rev limiter bounce
         if (rpm >= red) {
             limiterTimer += dt;
-            if (limiterTimer > 0.06) { limiterTimer = 0; limiterCut = !limiterCut; }
-            rpm = limiterCut ? red - 250 : red;
-            if (limiterCut) targetLoad = -0.4;
+            if (limiterTimer > 0.055) { limiterTimer = 0; limiterCut = !limiterCut; }
+            rpm = limiterCut ? red - 260 : red;
+            if (limiterCut) targetLoad = -0.5;
         } else {
             limiterCut = false;
         }
