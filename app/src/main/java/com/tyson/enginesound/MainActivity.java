@@ -390,7 +390,8 @@ public class MainActivity extends Activity {
     }
 
     private void launchService() {
-        startForegroundService(new Intent(this, EngineService.class));
+        Intent svc = new Intent(this, EngineService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc); else startService(svc);
         if (pendingDemo) {
             pendingDemo = false;
             ui.postDelayed(() -> Live.demoStartMs = SystemClock.elapsedRealtime(), 300);

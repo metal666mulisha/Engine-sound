@@ -59,7 +59,8 @@ public class EngineService extends Service implements SensorEventListener, Locat
     private HandlerThread sensorThread;
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
+    private Object focusRequest;   // AudioFocusRequest on Android 8+
+    private AudioManager.OnAudioFocusChangeListener focusListener;
     private MediaSession session;
     private Thread audioThread;
     private volatile boolean audioRunning;
@@ -111,8 +112,9 @@ public class EngineService extends Service implements SensorEventListener, Locat
         EngineProfile p = EngineProfile.ALL[Live.profileIndex];
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notif)
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        b.setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(p.name)
                 .setContentText(Live.paused ? "Paused" : (Live.manual ? "Manual · steering wheel shifts" : "Automatic"))
                 .setContentIntent(open)
@@ -135,8 +137,10 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
     private void startInForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Engine sound", NotificationManager.IMPORTANCE_LOW);
-        nm.createNotificationChannel(ch);
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Engine sound", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
         Notification n = buildNotification();
         if (Build.VERSION.SDK_INT >= 29) {
             int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
@@ -249,16 +253,20 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build();
-        focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setWillPauseWhenDucked(false)
-                .setOnAudioFocusChangeListener(change -> {
-                    // phone calls / navigation prompts mute us; we come back when they finish
-                    Live.muted = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
-                })
-                .build();
-        audioManager.requestAudioFocus(focusRequest);
+        // phone calls / navigation prompts mute us; we come back when they finish
+        focusListener = change -> Live.muted = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+        if (Build.VERSION.SDK_INT >= 26) {
+            AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build();
+            focusRequest = req;
+            audioManager.requestAudioFocus(req);
+        } else {
+            audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+        }
     }
 
     // ---------------------------------------------------------------- audio
@@ -298,7 +306,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 .setUsage(mixMode ? AudioAttributes.USAGE_GAME : AudioAttributes.USAGE_MEDIA)
                 .setContentType(mixMode ? AudioAttributes.CONTENT_TYPE_SONIFICATION : AudioAttributes.CONTENT_TYPE_MUSIC)
                 .build();
-        AudioTrack track = new AudioTrack.Builder()
+        AudioTrack.Builder tb = new AudioTrack.Builder()
                 .setAudioAttributes(attrs)
                 .setAudioFormat(new AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
@@ -306,9 +314,9 @@ public class EngineService extends Service implements SensorEventListener, Locat
                         .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                         .build())
                 .setBufferSizeInBytes(bufBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                .build();
+                .setTransferMode(AudioTrack.MODE_STREAM);
+        if (Build.VERSION.SDK_INT >= 26) tb.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY);
+        AudioTrack track = tb.build();
 
         // Phone speaker: keep only 2 bursts queued for minimum delay.  Bluetooth: Android pulls
         // audio for A2DP in ~20 ms+ chunks, so a tiny queue runs dry every cycle = crackling.
@@ -585,7 +593,13 @@ public class EngineService extends Service implements SensorEventListener, Locat
         if (sensors != null) sensors.unregisterListener(this);
         if (locations != null) locations.removeUpdates(this);
         if (sensorThread != null) sensorThread.quitSafely();
-        if (audioManager != null && focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+        if (audioManager != null && focusListener != null) {
+            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
+                audioManager.abandonAudioFocusRequest((AudioFocusRequest) focusRequest);
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+        }
         if (session != null) {
             session.setActive(false);
             session.release();
