@@ -6,6 +6,8 @@ package com.tyson.enginesound;
  */
 public final class Drivetrain {
     private static final double[] RATIOS = {3.5, 2.2, 1.55, 1.2, 0.95, 0.78};
+    // 7-speed close-ratio F1 gearbox scaled for road speeds: 1st hits 19k at ~60 km/h, 2nd ~85, 3rd ~115
+    private static final double[] F1_RATIOS = {11.0, 7.8, 5.8, 4.5, 3.6, 2.95, 2.45};
     private static final double FINAL = 3.6;
     private static final double WHEEL_R = 0.33;
     private static final double K = FINAL * 60 / (2 * Math.PI * WHEEL_R);
@@ -36,7 +38,12 @@ public final class Drivetrain {
         return v;
     }
 
-    private double wheelRpm(int g, double speed) { return speed * RATIOS[g - 1] * K; }
+    private double[] ratios() { return p.f1 ? F1_RATIOS : RATIOS; }
+    private double wheelRpm(int g, double speed) {
+        double[] r = ratios();
+        int idx = Math.max(0, Math.min(r.length - 1, g - 1));
+        return speed * r[idx] * K;
+    }
 
     /**
      * @param dt         seconds since last update
@@ -47,6 +54,8 @@ public final class Drivetrain {
      */
     public void update(double dt, double speed, double accel, double fullAccel, double rev) {
         double idle = p.idleRpm, red = p.redline;
+        boolean f1 = p.f1;
+        double[] r = ratios();
         cooldown = Math.max(0, cooldown - dt);
         double throttle = clamp(accel / fullAccel, 0, 1);
         double targetRpm;
@@ -59,11 +68,13 @@ public final class Drivetrain {
             shiftIsDown = false;
             targetRpm = idle + rev * (red - idle);
             if (rev > 0.02) targetLoad = 0.35 + 0.65 * rev;
-            else targetLoad = rpm > idle + 500 ? -0.80 : 0.0;   // falling revs crackle
-            double up = 22000 * dt, down = 8000 * dt;
+            else targetLoad = rpm > idle + (f1 ? 1200 : 500) ? -0.80 : 0.0;   // falling revs crackle
+            double up = (f1 ? 58000 : 22000) * dt;
+            double down = (f1 ? 36000 : 8000) * dt;
             rpm += clamp(targetRpm - rpm, -down, up);
         } else {
             if (gear == 0) gear = 1;
+            if (gear > r.length) gear = r.length;
 
             if (accel < -0.22) targetLoad = -clamp(-accel / 2.6, 0.18, 1);
             else targetLoad = 0.14 + 0.86 * throttle;
@@ -71,38 +82,38 @@ public final class Drivetrain {
             // Predictive speed lead (+140 ms under acceleration) cancels pipeline/Bluetooth lag
             double predSpeed = Math.max(0, speed + Math.max(0, accel) * 0.14);
 
-            double upRpm = lerp(2550, red - 200, throttle);
-            double downRpm = lerp(1550, red * 0.48, throttle);
+            double upRpm = f1 ? lerp(10200, red - 350, throttle) : lerp(2550, red - 200, throttle);
+            double downRpm = f1 ? lerp(7600, red * 0.62, throttle) : lerp(1550, red * 0.48, throttle);
 
-            boolean urgentKickdown = throttle > 0.85 && gear > 1 && wheelRpm(gear - 1, predSpeed) < red * 0.86;
+            boolean urgentKickdown = throttle > 0.85 && gear > 1 && wheelRpm(gear - 1, predSpeed) < red * 0.88;
             if (shiftTimer <= 0 && (cooldown <= 0 || urgentKickdown)) {
-                if (gear < RATIOS.length && wheelRpm(gear, predSpeed) > upRpm) {
+                if (gear < r.length && wheelRpm(gear, predSpeed) > upRpm) {
                     gear++;
                     shiftIsDown = false;
-                    shiftTimer = 0.10 + 0.07 * (1 - throttle);
-                    cooldown = 0.50;
-                    if (throttle > 0.35) pendingShiftPop = 0.60 + 0.40 * throttle;
+                    shiftTimer = f1 ? 0.038 : (0.10 + 0.07 * (1 - throttle));
+                    cooldown = f1 ? 0.28 : 0.50;
+                    if (throttle > 0.30) pendingShiftPop = 0.65 + 0.35 * throttle;
                 } else if (gear > 1 && wheelRpm(gear, predSpeed) < downRpm) {
                     gear--;
                     shiftIsDown = true;
-                    shiftTimer = 0.10;
-                    cooldown = 0.50;
-                } else if (gear > 1 && throttle > 0.58 && wheelRpm(gear - 1, predSpeed) < red * 0.86) {
+                    shiftTimer = f1 ? 0.065 : 0.10;
+                    cooldown = f1 ? 0.24 : 0.50;
+                } else if (gear > 1 && throttle > 0.58 && wheelRpm(gear - 1, predSpeed) < red * 0.88) {
                     gear--;
                     shiftIsDown = true;
-                    shiftTimer = 0.10;
-                    cooldown = 0.70;   // snappy kickdown
+                    shiftTimer = f1 ? 0.065 : 0.10;
+                    cooldown = f1 ? 0.35 : 0.70;
                 }
             }
 
             targetRpm = wheelRpm(gear, predSpeed);
-            // Torque-converter flash: instant RPM surge the moment you press the pedal at any speed
-            double converterFlash = throttle * lerp(750, 220, clamp(speed / 25.0, 0, 1));
+            // Torque-converter / clutch flash: instant RPM surge the moment you press the pedal
+            double converterFlash = throttle * lerp(f1 ? 2200 : 750, f1 ? 650 : 220, clamp(speed / 25.0, 0, 1));
             targetRpm += converterFlash;
 
             if (gear == 1 && speed < 10) {
-                // launch converter stall for immediate off-the-line roar
-                double slip = idle + throttle * 3200 * (1 - speed / 10);
+                // launch clutch slip for immediate off-the-line roar
+                double slip = idle + throttle * (f1 ? 7500 : 3200) * (1 - speed / 10);
                 targetRpm = Math.max(targetRpm, slip);
             }
             targetRpm = Math.max(targetRpm, idle);
@@ -110,25 +121,26 @@ public final class Drivetrain {
             if (shiftTimer > 0) {
                 shiftTimer -= dt;
                 if (shiftIsDown) {
-                    // crisp rev-match throttle blip on downshift
-                    targetLoad = Math.max(targetLoad, 0.80);
-                    rpm += clamp(targetRpm - rpm, -14000 * dt, 26000 * dt);
+                    // pneumatic rev-match throttle blip on downshift
+                    targetLoad = Math.max(targetLoad, f1 ? 0.94 : 0.80);
+                    rpm += clamp(targetRpm - rpm, -(f1 ? 35000 : 14000) * dt, (f1 ? 65000 : 26000) * dt);
                 } else {
-                    // crisp ignition cut on upshift
-                    targetLoad = Math.min(targetLoad, -0.60);
-                    rpm += clamp(targetRpm - rpm, -20000 * dt, 16000 * dt);
+                    // razor-sharp ignition cut on upshift
+                    targetLoad = Math.min(targetLoad, f1 ? -0.75 : -0.60);
+                    rpm += clamp(targetRpm - rpm, -(f1 ? 65000 : 20000) * dt, (f1 ? 45000 : 16000) * dt);
                 }
             } else {
-                rpm += clamp(targetRpm - rpm, -11000 * dt, 20000 * dt);
+                rpm += clamp(targetRpm - rpm, -(f1 ? 34000 : 11000) * dt, (f1 ? 52000 : 20000) * dt);
             }
         }
 
-        // rev limiter bounce
+        // rev limiter bounce (razor-sharp 22 Hz F1 cut vs classic street bounce)
         if (rpm >= red) {
             limiterTimer += dt;
-            if (limiterTimer > 0.055) { limiterTimer = 0; limiterCut = !limiterCut; }
-            rpm = limiterCut ? red - 260 : red;
-            if (limiterCut) targetLoad = -0.5;
+            double limPeriod = f1 ? 0.022 : 0.055;
+            if (limiterTimer > limPeriod) { limiterTimer = 0; limiterCut = !limiterCut; }
+            rpm = limiterCut ? red - (f1 ? 420 : 260) : red;
+            if (limiterCut) targetLoad = f1 ? -0.75 : -0.5;
         } else {
             limiterCut = false;
         }
