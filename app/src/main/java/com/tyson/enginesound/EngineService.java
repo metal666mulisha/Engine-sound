@@ -19,6 +19,7 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
@@ -316,6 +317,13 @@ public class EngineService extends Service implements SensorEventListener, Locat
         final int capFrames = Math.max(block * 2, track.getBufferCapacityInFrames());
         routeChanged = true;
         track.addOnRoutingChangedListener((AudioRouting.OnRoutingChangedListener) r -> routeChanged = true, main);
+        // plugging a speaker into the USB-C port (adapter -> AUX) moves the engine onto it
+        AudioDeviceCallback deviceCb = new AudioDeviceCallback() {
+            @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { routeChanged = true; }
+            @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { routeChanged = true; }
+        };
+        audioManager.registerAudioDeviceCallback(deviceCb, main);
+        AudioDeviceInfo preferred = null;
         int activeFrames = block * 2;
         long nextRouteCheck = 0;
         int lastUnderruns = track.getUnderrunCount();
@@ -424,14 +432,25 @@ public class EngineService extends Service implements SensorEventListener, Locat
 
             if (routeChanged && now >= nextRouteCheck) {
                 routeChanged = false;
+                AudioDeviceInfo wired = findWiredOutput();
+                if ((wired == null) != (preferred == null) || (wired != null && wired.getId() != preferred.getId())) {
+                    preferred = wired;
+                    track.setPreferredDevice(wired);   // null = back to the system default (car Bluetooth)
+                    routeChanged = true;               // re-check once the new route is live
+                    nextRouteCheck = now + 300;
+                }
                 AudioDeviceInfo dev = track.getRoutedDevice();
                 if (dev == null) {              // not routed yet: play safe, look again shortly
                     routeChanged = true;
                     nextRouteCheck = now + 500;
                 }
                 boolean bt = dev == null || isBluetooth(dev);
+                boolean usb = dev != null && isUsb(dev);
                 Live.bluetoothOut = bt;
-                activeFrames = Math.min(capFrames, bt ? roundUp((int) (sr * 0.060), block) : block * 2);
+                Live.wiredOut = dev != null && !bt && dev.getType() != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
+                // USB audio runs its own output with bigger periods than the phone speaker
+                activeFrames = Math.min(capFrames, bt ? roundUp((int) (sr * 0.060), block)
+                        : usb ? roundUp((int) (sr * 0.020), block) : block * 2);
                 track.setBufferSizeInFrames(activeFrames);
                 lastUnderruns = track.getUnderrunCount();
             }
@@ -476,6 +495,7 @@ public class EngineService extends Service implements SensorEventListener, Locat
                 main.post(() -> updateSession(false));
             }
         }
+        audioManager.unregisterAudioDeviceCallback(deviceCb);
         track.stop();
         track.release();
     }
@@ -488,6 +508,22 @@ public class EngineService extends Service implements SensorEventListener, Locat
         if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true;
         return Build.VERSION.SDK_INT >= 31
                 && (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER);
+    }
+
+    private static boolean isUsb(AudioDeviceInfo d) {
+        int t = d.getType();
+        return t == AudioDeviceInfo.TYPE_USB_HEADSET || t == AudioDeviceInfo.TYPE_USB_DEVICE
+                || t == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+    }
+
+    /** A speaker plugged into the phone: USB-C audio adapter / USB DAC, or a headphone jack. */
+    private AudioDeviceInfo findWiredOutput() {
+        for (AudioDeviceInfo d : audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            int t = d.getType();
+            if (isUsb(d) || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                    || t == AudioDeviceInfo.TYPE_LINE_ANALOG || t == AudioDeviceInfo.TYPE_AUX_LINE) return d;
+        }
+        return null;
     }
 
     private static int roundUp(int frames, int block) { return ((frames + block - 1) / block) * block; }

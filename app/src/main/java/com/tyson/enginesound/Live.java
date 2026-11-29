@@ -37,6 +37,7 @@ public final class Live {
     public static volatile boolean paused = false;     // paused from the car's play/pause button
     public static volatile int audioLatencyMs = 0;     // measured, includes Bluetooth
     public static volatile boolean bluetoothOut = false;
+    public static volatile boolean wiredOut = false;   // speaker plugged into the phone
     public static volatile String obdStatus = "";
     public static volatile boolean obdLive = false;
 

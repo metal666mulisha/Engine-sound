@@ -273,7 +273,9 @@ public class MainActivity extends Activity {
         TextView help = text("Connect the phone to the car by Bluetooth, mount it so it can't slide, press START. "
                 + "With phone sensors, drive normally for a minute and it learns which way the phone faces "
                 + "(\"Motion locked\"). Tip: Bluetooth adds most of the delay — in Android Developer options, "
-                + "setting Bluetooth audio codec to SBC usually cuts it.", 12, Color.GRAY, false);
+                + "setting Bluetooth audio codec to SBC usually cuts it. For near-zero delay, plug a speaker "
+                + "into the phone (USB-C to 3.5 mm adapter → AUX): the engine switches to it automatically while "
+                + "calls and steering-wheel shifting stay on the car.", 12, Color.GRAY, false);
         help.setPadding(0, dp(16), 0, 0);
         root.addView(help);
         TextView credits = text("Recordings via freesound.org: Ford GT V8 by djbono (Sampling+), Volvo S60 5-cyl "
@@ -427,7 +429,8 @@ public class MainActivity extends Activity {
             demoBtn.setText("DEMO");
         }
         latencyText.setText(Live.running && Live.audioLatencyMs > 0
-                ? "Measured output delay: " + Live.audioLatencyMs + " ms" + (Live.bluetoothOut ? " via Bluetooth" : "")
+                ? "Measured output delay: " + Live.audioLatencyMs + " ms"
+                    + (Live.bluetoothOut ? " via Bluetooth" : Live.wiredOut ? " via plugged-in speaker" : "")
                     + (Live.latencyComp ? " (compensated)" : "")
                 : "Predicts ahead by the measured Bluetooth delay so revs line up with the car.");
         if (Live.useObd) {
