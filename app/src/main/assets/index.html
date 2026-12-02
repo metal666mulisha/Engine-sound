@@ -155,12 +155,13 @@ function loadNetwork(gj) {
     const kind = p.kind, col = kind === "signal" && p.approach ? COLORS.approach : (COLORS[kind] || COLORS.other);
     const m = L.circleMarker(ll, {
       radius: kind === "signal" ? 7 : kind === "km" ? 4 : 5,
-      color: "#000", weight: 1.5, fillColor: col, fillOpacity: 1
+      color: p.estimated ? col : "#000", weight: p.estimated ? 2 : 1.5, fillColor: col, fillOpacity: p.estimated ? 0 : 1,
+      dashArray: p.estimated ? "2,2" : null
     }).addTo(netLayer);
-    const label = kind === "km" ? p.name : kind === "marker" ? "$" : p.name;
+    const label = kind === "km" ? (p.estimated ? "~" + p.name : p.name) : kind === "marker" ? "$" : p.name;
     m.bindTooltip(label, { permanent: true, direction: "right", offset: [6, 0],
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") });
-    m.bindPopup(`<b>${p.name}${kind === "km" ? " km" : ""}</b><br>${kind}${p.approach ? " (p)" : ""}<br><small>${p.route}<br>logged as "${p.raw}"</small>`);
+    m.bindPopup(`<b>${p.name}${kind === "km" ? " km" : ""}</b><br>${kind}${p.approach ? " (p)" : ""}<br><small>${p.route}<br>${p.estimated ? "Estimated by spacing (not logged)" : 'logged as "' + p.raw + '"'}</small>`);
   }
   for (const t of tracks) {
     t.sig = points.filter(q => q.track === t && q.kind === "signal").sort((a, b) => a.along - b.along);
