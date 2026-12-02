@@ -6,81 +6,201 @@
 <title>Rail Map</title>
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <style>
-  :root { --bg:#0f1115; --panel:rgba(18,20,26,.92); --fg:#f2f4f8; --dim:#9aa3b2; --accent:#ffcc00; --sig:#ff3b30; --app:#ff9500; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,Roboto,sans-serif; }
-  #map { position:absolute; inset:0; }
-  .panel { position:absolute; z-index:1000; background:var(--panel); border-radius:14px; box-shadow:0 4px 16px rgba(0,0,0,.5); }
-  #top { top:calc(env(safe-area-inset-top) + 8px); left:8px; right:8px; padding:10px 14px; display:flex; align-items:center; gap:14px; }
-  #km { font-size:34px; font-weight:800; color:var(--accent); line-height:1; white-space:nowrap; }
-  #kmSub { font-size:13px; color:var(--dim); margin-top:3px; }
-  #speed { margin-left:auto; text-align:right; font-size:26px; font-weight:700; }
-  #speed small { display:block; font-size:12px; color:var(--dim); font-weight:400; }
-  #bottom { bottom:calc(env(safe-area-inset-bottom) + 8px); left:8px; right:8px; padding:8px 12px; }
-  #bottom h4 { margin:2px 0 6px; font-size:12px; color:var(--dim); font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
-  .row { display:flex; align-items:center; padding:5px 0; border-top:1px solid rgba(255,255,255,.06); font-size:19px; }
-  .row:first-of-type { border-top:none; }
-  .row .nm { font-weight:700; flex:1; }
-  .row .ds { font-variant-numeric:tabular-nums; font-weight:600; }
-  .row .tag { font-size:12px; color:var(--dim); margin-left:8px; }
-  .dot { width:12px; height:12px; border-radius:50%; margin-right:10px; flex:none; }
-  #btns { position:absolute; z-index:1000; right:10px; top:calc(env(safe-area-inset-top) + 92px); display:flex; flex-direction:column; gap:10px; }
-  #btns button { width:52px; height:52px; border-radius:50%; border:none; background:var(--panel); color:var(--fg); font-size:22px; box-shadow:0 3px 10px rgba(0,0,0,.5); }
-  #btns button.on { background:#1e6bff; }
-  #setup { position:absolute; inset:0; z-index:2000; background:var(--bg); display:none; flex-direction:column; justify-content:center; align-items:center; padding:30px; text-align:center; gap:16px; }
-  #setup button, #menu button { font-size:18px; padding:14px 22px; border-radius:12px; border:none; background:#1e6bff; color:#fff; }
-  #menu { position:absolute; z-index:1500; right:70px; top:calc(env(safe-area-inset-top) + 92px); padding:12px; display:none; flex-direction:column; gap:10px; }
-  #menu button { background:#2a2f3a; font-size:16px; padding:12px 16px; text-align:left; }
-  #menu .info { font-size:12px; color:var(--dim); max-width:220px; }
-  .lbl { background:transparent; border:none; box-shadow:none; color:#fff; font-weight:700; text-shadow:0 0 3px #000,0 0 3px #000,0 0 3px #000; padding:0; }
+  :root {
+    --bg:#0b0d12; --panel:rgba(16,19,26,.94); --panel2:#1b2030; --line:rgba(255,255,255,.07);
+    --fg:#f4f6fb; --dim:#8d97a8; --accent:#ffd60a; --blue:#2f7bff;
+    --sig:#ff453a; --app:#ff9f0a; --ok:#30d158; --warn:#ffd60a; --bad:#ff453a;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow:hidden; user-select:none; }
+  #map { position:absolute; inset:0; background:#1a1d24; }
+  .panel { position:absolute; z-index:1000; background:var(--panel); border-radius:18px;
+    box-shadow:0 6px 24px rgba(0,0,0,.55); border:1px solid var(--line); backdrop-filter:blur(8px); }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* ---- top bar ---- */
+  #top { top:calc(env(safe-area-inset-top) + 8px); left:8px; right:8px; padding:10px 14px 10px 16px;
+    display:flex; align-items:center; gap:12px; }
+  #kmBox { flex:1; min-width:0; }
+  #kmLbl { font-size:11px; letter-spacing:.12em; color:var(--dim); font-weight:700; display:flex; gap:8px; align-items:center; }
+  #kmVal { font-size:44px; font-weight:800; color:var(--accent); line-height:1.02; white-space:nowrap; letter-spacing:-.5px; }
+  #kmVal .unit { font-size:18px; font-weight:700; margin-left:4px; color:#e6c200; }
+  #kmVal.approx { color:#e8d27a; }
+  #kmSub { font-size:13px; color:var(--dim); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #spdBox { text-align:right; min-width:78px; }
+  #spd { font-size:36px; font-weight:800; line-height:1; }
+  #spdU { font-size:11px; color:var(--dim); font-weight:700; letter-spacing:.1em; }
+  #gps { display:inline-flex; align-items:center; gap:5px; margin-top:6px; font-size:11px; color:var(--dim);
+    background:var(--panel2); border-radius:20px; padding:3px 8px; }
+  #gps i { width:8px; height:8px; border-radius:50%; background:var(--bad); display:inline-block; }
+  .dirTag { font-size:11px; padding:1px 7px; border-radius:10px; background:var(--panel2); color:var(--fg); letter-spacing:0; font-weight:600; }
+
+  /* ---- bottom sheet ---- */
+  #sheet { bottom:calc(env(safe-area-inset-bottom) + 8px); left:8px; right:8px; padding:4px 14px 8px; }
+  #grab { width:40px; height:5px; border-radius:3px; background:#3a4152; margin:6px auto 6px; }
+  #next { display:flex; align-items:center; gap:12px; padding:4px 0 8px; }
+  #next .ico { width:44px; height:44px; border-radius:12px; background:var(--panel2); display:flex; align-items:center; justify-content:center; flex:none; }
+  #next .ico b { width:18px; height:18px; border-radius:50%; background:var(--sig); box-shadow:0 0 12px var(--sig); }
+  #next .nm { font-size:26px; font-weight:800; line-height:1.05; }
+  #next .k { font-size:11px; color:var(--dim); font-weight:700; letter-spacing:.12em; }
+  #next .ds { margin-left:auto; text-align:right; }
+  #next .ds .d { font-size:28px; font-weight:800; line-height:1.05; }
+  #next .ds .t { font-size:13px; color:var(--dim); }
+  #bar { height:5px; background:var(--panel2); border-radius:3px; overflow:hidden; margin:0 0 6px; }
+  #bar div { height:100%; width:0; background:linear-gradient(90deg,var(--app),var(--sig)); transition:width .6s; }
+  #list .row { display:flex; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:17px; }
+  #list .dot { width:11px; height:11px; border-radius:50%; margin-right:11px; flex:none; }
+  #list .nm { font-weight:700; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #list .ty { font-size:12px; color:var(--dim); margin-left:6px; font-weight:500; }
+  #list .ds { font-weight:700; margin-left:10px; }
+  #list .t { font-size:12px; color:var(--dim); width:52px; text-align:right; }
+  #behind { font-size:12px; color:var(--dim); padding-top:6px; border-top:1px solid var(--line); }
+  #behind:empty { display:none; }
+  #sheet.compact #list, #sheet.compact #behind { display:none; }
+  .empty { color:var(--dim); font-size:15px; padding:8px 0; }
+
+  /* ---- buttons ---- */
+  #btns { position:absolute; z-index:1000; right:10px; top:calc(env(safe-area-inset-top) + 112px); display:flex; flex-direction:column; gap:10px; }
+  .fab { width:50px; height:50px; border-radius:50%; border:1px solid var(--line); background:var(--panel); color:var(--fg);
+    display:flex; align-items:center; justify-content:center; box-shadow:0 4px 14px rgba(0,0,0,.5); padding:0; }
+  .fab svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .fab.on { background:var(--blue); border-color:var(--blue); }
+  .fab:active { transform:scale(.94); }
+
+  /* ---- overlays ---- */
+  .sheetOverlay { position:absolute; z-index:3000; inset:0; background:rgba(0,0,0,.55); display:none; }
+  .sheetOverlay.show { display:block; }
+  .card { position:absolute; left:8px; right:8px; bottom:calc(env(safe-area-inset-bottom) + 8px); max-height:82%; overflow:auto;
+    background:#121620; border-radius:20px; border:1px solid var(--line); padding:14px 16px 18px; }
+  .card h3 { margin:4px 0 12px; font-size:18px; }
+  .card .sec { font-size:11px; color:var(--dim); letter-spacing:.12em; font-weight:700; margin:16px 0 8px; }
+  .seg { display:flex; background:var(--panel2); border-radius:12px; padding:3px; gap:3px; }
+  .seg button { flex:1; border:none; background:transparent; color:var(--fg); padding:11px 6px; border-radius:10px; font-size:15px; font-weight:600; }
+  .seg button.on { background:var(--blue); }
+  .opt { display:flex; align-items:center; justify-content:space-between; padding:12px 0; border-top:1px solid var(--line); font-size:16px; gap:12px; }
+  .opt small { display:block; color:var(--dim); font-size:12px; margin-top:2px; }
+  .sw { width:50px; height:30px; border-radius:15px; background:#3a4152; position:relative; flex:none; transition:.2s; }
+  .sw::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; transition:.2s; }
+  .sw.on { background:var(--ok); } .sw.on::after { left:23px; }
+  .btn { width:100%; border:none; border-radius:12px; padding:14px; font-size:16px; font-weight:600; background:var(--panel2); color:var(--fg); margin-top:8px; text-align:left; }
+  .btn.primary { background:var(--blue); text-align:center; }
+  .about { color:var(--dim); font-size:12px; margin-top:14px; line-height:1.5; }
+
+  #searchCard { top:calc(env(safe-area-inset-top) + 8px); bottom:auto; max-height:70%; }
+  #q { width:100%; font-size:18px; padding:13px 14px; border-radius:12px; border:1px solid var(--line); background:var(--panel2); color:var(--fg); outline:none; }
+  #results .r { display:flex; align-items:center; padding:12px 4px; border-top:1px solid var(--line); font-size:16px; }
+  #results .r .dot { width:11px; height:11px; border-radius:50%; margin-right:11px; flex:none; }
+  #results .r .s { margin-left:auto; font-size:12px; color:var(--dim); max-width:55%; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  #setup { position:absolute; inset:0; z-index:4000; background:var(--bg); display:none; flex-direction:column; justify-content:center; align-items:center; padding:30px; text-align:center; gap:16px; }
+  #toast { position:absolute; z-index:5000; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom) + 24px);
+    background:#232a3a; color:#fff; padding:10px 16px; border-radius:12px; font-size:14px; display:none; box-shadow:0 6px 20px rgba(0,0,0,.5); max-width:90%; text-align:center; }
+
+  /* ---- map labels ---- */
+  .lbl { background:transparent; border:none; box-shadow:none; color:#fff; font-weight:700; padding:0;
+    text-shadow:0 0 3px #000,0 0 3px #000,0 0 4px #000; }
   .lbl:before { display:none; }
   .lbl.km { color:var(--accent); font-size:12px; }
   .lbl.sig { font-size:13px; }
-  .hide-km .lbl.km, .hide-sig .lbl.sig, .hide-other .lbl.oth { display:none; }
   .lbl.oth { font-size:11px; color:#9fd3ff; font-weight:600; }
-  .leaflet-control-attribution { font-size:9px; opacity:.6; }
+  .hide-km .lbl.km, .hide-sig .lbl.sig, .hide-other .lbl.oth, .hide-est .est, .hide-othm .othm { display:none; }
+  .leaflet-popup-content-wrapper { background:#151a25; color:var(--fg); border-radius:12px; }
+  .leaflet-popup-tip { background:#151a25; }
+  .leaflet-popup-content { margin:10px 14px; font-size:14px; line-height:1.4; }
+  .leaflet-container a.leaflet-popup-close-button { color:#aaa; }
+  .leaflet-control-attribution { font-size:9px; opacity:.55; background:rgba(0,0,0,.4)!important; color:#ccc; }
+  .leaflet-control-attribution a { color:#ccc; }
+  .pk { font-size:20px; font-weight:800; color:var(--accent); }
+
+  /* ---- landscape ---- */
+  @media (orientation:landscape) {
+    #top { right:auto; width:min(470px,52vw); }
+    #sheet { left:auto; top:calc(env(safe-area-inset-top) + 8px); bottom:auto; max-height:calc(100% - 16px); width:min(380px,44vw); overflow:auto; }
+    #btns { right:auto; left:10px; top:auto; bottom:calc(env(safe-area-inset-bottom) + 10px); flex-direction:row; }
+    .card { left:auto; width:min(460px,60vw); }
+  }
 </style>
 </head>
 <body>
 <div id="map"></div>
 
 <div id="top" class="panel">
-  <div>
-    <div id="km">—</div>
+  <div id="kmBox">
+    <div id="kmLbl"><span>KILOMETRE</span><span class="dirTag" id="dirTag" style="display:none"></span></div>
+    <div id="kmVal" class="num">—</div>
     <div id="kmSub">Waiting for GPS…</div>
   </div>
-  <div id="speed">–<small>km/h</small></div>
+  <div id="spdBox">
+    <div id="spd" class="num">–</div>
+    <div id="spdU">KM/H</div>
+    <div id="gps"><i></i><span id="gpsT">No fix</span></div>
+  </div>
 </div>
 
 <div id="btns">
-  <button id="bFollow" class="on" title="Follow me">◎</button>
-  <button id="bLayer" title="Satellite / map">🛰</button>
-  <button id="bMenu" title="Menu">☰</button>
+  <button class="fab on" id="bFollow" title="Follow">
+    <svg viewBox="0 0 24 24"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg></button>
+  <button class="fab" id="bSearch" title="Search">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
+  <button class="fab" id="bLayers" title="Map style">
+    <svg viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></button>
+  <button class="fab" id="bMenu" title="Settings">
+    <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
 </div>
 
-<div id="menu" class="panel">
-  <button id="bLoad">📂 Load / update network file</button>
-  <button id="bFit">🗺 Show whole network</button>
-  <div class="info" id="netInfo"></div>
+<div id="sheet" class="panel">
+  <div id="grab"></div>
+  <div id="next">
+    <div class="ico"><b id="nextDot"></b></div>
+    <div><div class="k">NEXT SIGNAL</div><div class="nm" id="nextNm">—</div></div>
+    <div class="ds"><div class="d num" id="nextD"></div><div class="t num" id="nextT"></div></div>
+  </div>
+  <div id="bar"><div></div></div>
+  <div id="list"><div class="empty">Not on a mapped line yet</div></div>
+  <div id="behind"></div>
 </div>
 
-<div id="bottom" class="panel">
-  <h4 id="aheadTitle">Signals ahead</h4>
-  <div id="ahead"><div class="row"><span class="nm" style="color:var(--dim);font-weight:400">Not on a mapped line yet</span></div></div>
-</div>
+<!-- settings -->
+<div class="sheetOverlay" id="menuOv"><div class="card" id="menuCard">
+  <h3>Settings</h3>
+  <div class="sec">MAP STYLE</div>
+  <div class="seg" id="styleSeg">
+    <button data-s="street">Street</button><button data-s="dark">Night</button><button data-s="sat">Satellite</button>
+  </div>
+  <div class="sec">DISPLAY</div>
+  <div class="opt"><div>Look ahead<small>Keeps more of the track ahead of you on screen</small></div><div class="sw" data-k="lookahead"></div></div>
+  <div class="opt"><div>Estimated km pegs<small>Pegs worked out from spacing (shown as ~N)</small></div><div class="sw" data-k="showEst"></div></div>
+  <div class="opt"><div>Other markers<small>$ marks, speed boards, neutral sections, crossings</small></div><div class="sw" data-k="showOther"></div></div>
+  <div class="sec">NETWORK</div>
+  <button class="btn" id="bLoad">📂&nbsp; Load / update network file</button>
+  <button class="btn" id="bFit">🗺&nbsp; Show whole network</button>
+  <button class="btn" id="bCache">🧹&nbsp; Clear saved map tiles</button>
+  <div class="about" id="about"></div>
+</div></div>
+
+<!-- search -->
+<div class="sheetOverlay" id="searchOv"><div class="card" id="searchCard">
+  <input id="q" placeholder="Signal (e.g. Mo13) or km (e.g. 172.5)" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div id="results"></div>
+</div></div>
 
 <div id="setup">
-  <div style="font-size:26px;font-weight:800">Rail Map</div>
-  <div style="color:var(--dim)">Load your network file (network.geojson) to get started. It stays saved on the phone.</div>
-  <button id="bLoad2">📂 Load network file</button>
+  <svg viewBox="0 0 24 24" width="64" height="64" fill="none" stroke="#2f7bff" stroke-width="1.8"><path d="M7 3v18M17 3v18M4 7h16M4 12h16M4 17h16"/></svg>
+  <div style="font-size:28px;font-weight:800">Rail Map</div>
+  <div style="color:var(--dim);max-width:320px">Load your network file (network.geojson) to get started. It stays saved on the phone.</div>
+  <button class="btn primary" style="max-width:300px" id="bLoad2">📂&nbsp; Load network file</button>
 </div>
-
-<input type="file" id="file" accept=".geojson,.json,application/json,application/geo+json,*/*" style="display:none">
+<div id="toast"></div>
+<input type="file" id="file" accept="*/*" style="display:none">
 
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-// ---------- geometry helpers ----------
-const R = 6371000, rad = d => d * Math.PI / 180;
+const VERSION = "1.1";
+// ================= helpers =================
+const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const $ = id => document.getElementById(id);
 function hav(a, b) {
   const dl = rad(b[0] - a[0]), dn = rad(b[1] - a[1]);
   const h = Math.sin(dl / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dn / 2) ** 2;
@@ -89,229 +209,425 @@ function hav(a, b) {
 function bearing(a, b) {
   const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
   const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  return (deg(Math.atan2(y, x)) + 360) % 360;
 }
-// project point p onto polyline; returns {d: perpendicular metres, along: metres from start, seg}
-function project(track, p) {
-  const k = Math.cos(rad(p[0])), mx = 111320 * k, my = 110540;
+function project(t, p) {
+  const mx = 111320 * Math.cos(rad(p[0])), my = 110540;
   let best = { d: Infinity, along: 0, seg: 0 };
-  const pts = track.pts, cum = track.cum;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const ax = pts[i][1] * mx, ay = pts[i][0] * my, bx = pts[i + 1][1] * mx, by = pts[i + 1][0] * my;
-    const px = p[1] * mx, py = p[0] * my, dx = bx - ax, dy = by - ay;
+  const P = t.pts, C = t.cum, px = p[1] * mx, py = p[0] * my;
+  for (let i = 0; i < P.length - 1; i++) {
+    const ax = P[i][1] * mx, ay = P[i][0] * my, dx = P[i + 1][1] * mx - ax, dy = P[i + 1][0] * my - ay;
     const L2 = dx * dx + dy * dy;
-    let t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0;
-    t = Math.max(0, Math.min(1, t));
-    const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-    if (d < best.d) best = { d, along: cum[i] + t * (cum[i + 1] - cum[i]), seg: i };
+    let u = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const d = Math.hypot(px - ax - u * dx, py - ay - u * dy);
+    if (d < best.d) best = { d, along: C[i] + u * (C[i + 1] - C[i]), seg: i };
   }
   return best;
 }
-const fmtDist = m => m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m / 10) * 10 + " m";
-
-// ---------- map ----------
-const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([-21.95, 148.1], 10);
-const street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-  { maxZoom: 19, subdomains: "abc", attribution: "© OpenStreetMap" });
-const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-  { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagery © Esri" });
-let useSat = localStorage.getItem("sat") === "1";
-(useSat ? sat : street).addTo(map);
-document.getElementById("bLayer").onclick = () => {
-  map.removeLayer(useSat ? sat : street); useSat = !useSat;
-  (useSat ? sat : street).addTo(map); localStorage.setItem("sat", useSat ? "1" : "0");
+function pointAt(t, along) {
+  along = Math.max(0, Math.min(t.cum[t.cum.length - 1], along));
+  let i = 0; while (i < t.cum.length - 2 && t.cum[i + 1] < along) i++;
+  const s = t.cum[i + 1] - t.cum[i], u = s ? (along - t.cum[i]) / s : 0;
+  return [t.pts[i][0] + u * (t.pts[i + 1][0] - t.pts[i][0]), t.pts[i][1] + u * (t.pts[i + 1][1] - t.pts[i][1])];
+}
+const fmtD = m => m >= 10000 ? (m / 1000).toFixed(0) + " km" : m >= 1000 ? (m / 1000).toFixed(2) + " km" : Math.round(m / 5) * 5 + " m";
+function fmtT(sec) {
+  if (!isFinite(sec) || sec < 0 || sec > 5999) return "";
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + ":" + String(s === 60 ? 59 : s).padStart(2, "0");
+}
+function toast(msg, ms = 2200) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
+const settings = Object.assign({ style: "street", lookahead: true, showEst: true, showOther: true }, store.get("settings", {}));
+const saveSettings = () => store.set("settings", settings);
 
+// ================= map + cached tiles =================
+const lastView = store.get("view", { c: [-21.95, 148.1], z: 10 });
+const map = L.map("map", { zoomControl: false, attributionControl: true, zoomSnap: 0.5 }).setView(lastView.c, lastView.z);
+map.on("moveend", () => store.set("view", { c: [map.getCenter().lat, map.getCenter().lng], z: map.getZoom() }));
+
+// cache-first tiles: every tile you look at is kept on the phone, so routes you've viewed work without signal
+const CachedLayer = L.TileLayer.extend({
+  createTile(coords, done) {
+    const img = document.createElement("img");
+    img.alt = ""; img.setAttribute("role", "presentation");
+    const url = this.getTileUrl(coords);
+    if (!window.caches) { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; return img; }
+    caches.open("tiles-v1").then(c => c.match(url).then(hit => hit || fetch(url, { mode: "cors" }).then(res => {
+      if (res.ok) c.put(url, res.clone());
+      return res;
+    }))).then(res => res.blob()).then(b => {
+      const u = URL.createObjectURL(b);
+      img.onload = () => { URL.revokeObjectURL(u); done(null, img); };
+      img.onerror = e => done(e, img);
+      img.src = u;
+    }).catch(e => done(e, img));
+    return img;
+  }
+});
+const layers = {
+  street: new CachedLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+  dark: new CachedLayer("https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }),
+  sat: new CachedLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagery © Esri" })
+};
+let curLayer = null;
+function setStyle(s) {
+  if (curLayer) map.removeLayer(curLayer);
+  curLayer = layers[s] || layers.street; curLayer.addTo(map); curLayer.bringToBack();
+  settings.style = s; saveSettings();
+  document.querySelectorAll("#styleSeg button").forEach(b => b.classList.toggle("on", b.dataset.s === s));
+}
+setStyle(settings.style);
+
+// ================= network =================
+const COL = { signal: "#ff453a", approach: "#ff9f0a", shunt: "#bf5af2", km: "#ffd60a", speed: "#30d158", neutral: "#bf5af2",
+              crossing: "#ff375f", marker: "#8e8e93", other: "#64d2ff" };
+const TYPE = { speed: "Speed board", neutral: "Neutral section", crossing: "Level crossing", marker: "$ marker", other: "Marker" };
 const netLayer = L.layerGroup().addTo(map);
-let tracks = [], points = [];
-
-const COLORS = { signal: "#ff3b30", approach: "#ff9500", km: "#ffcc00", speed: "#34c759", neutral: "#bf5af2",
-                 crossing: "#ff2d55", marker: "#8e8e93", other: "#64d2ff" };
+let tracks = [], points = [], netStats = "";
 
 function loadNetwork(gj) {
   netLayer.clearLayers(); tracks = []; points = [];
   for (const f of gj.features) {
-    const p = f.properties || {};
-    if (f.geometry.type === "LineString") {
-      const pts = f.geometry.coordinates.map(c => [c[1], c[0]]);
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
-      tracks.push({ route: p.route || "", pts, cum });
-      L.polyline(pts, { color: "#1e90ff", weight: 5, opacity: .85 }).addTo(netLayer);
-    }
+    if (!f.geometry || f.geometry.type !== "LineString") continue;
+    const p = f.properties || {}, pts = f.geometry.coordinates.map(c => [c[1], c[0]]), cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
+    tracks.push({ route: p.route || "Track", pts, cum });
+    L.polyline(pts, { color: "#000", weight: 9, opacity: .35, interactive: false }).addTo(netLayer);
+    L.polyline(pts, { color: "#3d8bff", weight: 5, opacity: .95, interactive: false }).addTo(netLayer);
   }
   for (const f of gj.features) {
-    if (f.geometry.type !== "Point") continue;
+    if (!f.geometry || f.geometry.type !== "Point") continue;
     const p = f.properties || {}, ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
-    // attach each point to the track it was recorded on (fallback: nearest track)
-    let bestT = null, bestP = null;
+    let bt = null, bp = null;
     for (const t of tracks) {
-      const pr = project(t, ll);
-      const score = pr.d - (t.route === p.route ? 40 : 0);
-      if (!bestP || score < bestP.score) { bestT = t; bestP = { ...pr, score }; }
+      const pr = project(t, ll), score = pr.d - (t.route === p.route ? 40 : 0);
+      if (!bp || score < bp.score) { bt = t; bp = { ...pr, score }; }
     }
-    const pt = { ...p, ll, track: bestT, along: bestP ? bestP.along : 0 };
+    const pt = { ...p, ll, track: bt, along: bp ? bp.along : 0 };
     points.push(pt);
-    const kind = p.kind, col = kind === "signal" && p.approach ? COLORS.approach : (COLORS[kind] || COLORS.other);
+    const kind = p.kind, est = !!p.estimated, main = kind === "km" || kind === "signal";
+    const col = kind === "signal" ? (p.shunt ? COL.shunt : p.approach ? COL.approach : COL.signal) : (COL[kind] || COL.other);
+    const cls = (est ? "est " : "") + (main ? "" : "othm");
     const m = L.circleMarker(ll, {
-      radius: kind === "signal" ? 7 : kind === "km" ? 4 : 5,
-      color: p.estimated ? col : "#000", weight: p.estimated ? 2 : 1.5, fillColor: col, fillOpacity: p.estimated ? 0 : 1,
-      dashArray: p.estimated ? "2,2" : null
+      radius: kind === "signal" ? 7 : kind === "km" ? 4.5 : 5, className: cls, bubblingMouseEvents: false,
+      color: est ? col : "#000", weight: est ? 2 : 1.5, fillColor: col, fillOpacity: est ? 0 : 1
     }).addTo(netLayer);
-    const label = kind === "km" ? (p.estimated ? "~" + p.name : p.name) : kind === "marker" ? "$" : p.name;
-    m.bindTooltip(label, { permanent: true, direction: "right", offset: [6, 0],
-      className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") });
-    m.bindPopup(`<b>${p.name}${kind === "km" ? " km" : ""}</b><br>${kind}${p.approach ? " (p)" : ""}<br><small>${p.route}<br>${p.estimated ? "Estimated by spacing (not logged)" : 'logged as "' + p.raw + '"'}</small>`);
+    const label = kind === "km" ? (est ? "~" : "") + p.name : kind === "marker" ? "$" : kind === "speed" ? "Sp" :
+      kind === "neutral" ? "N" : kind === "crossing" ? "LX" : p.name;
+    m.bindTooltip(label, { permanent: true, direction: "right", offset: [7, 0],
+      className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
+    m.on("click", () => showPointPopup(pt));
   }
   for (const t of tracks) {
-    t.sig = points.filter(q => q.track === t && q.kind === "signal").sort((a, b) => a.along - b.along);
-    t.km = points.filter(q => q.track === t && q.kind === "km").sort((a, b) => a.along - b.along);
-    t.misc = points.filter(q => q.track === t && ["neutral", "crossing", "speed"].includes(q.kind)).sort((a, b) => a.along - b.along);
+    const on = q => q.track === t;
+    t.sig = points.filter(q => on(q) && q.kind === "signal").sort((a, b) => a.along - b.along);
+    t.km = points.filter(q => on(q) && q.kind === "km").sort((a, b) => a.along - b.along);
+    t.feat = points.filter(q => on(q) && ["speed", "neutral", "crossing", "other"].includes(q.kind)).sort((a, b) => a.along - b.along);
   }
   const nS = points.filter(q => q.kind === "signal").length, nK = points.filter(q => q.kind === "km").length;
+  const nE = points.filter(q => q.kind === "km" && q.estimated).length;
   const len = tracks.reduce((s, t) => s + t.cum[t.cum.length - 1], 0);
-  document.getElementById("netInfo").textContent =
-    `${tracks.length} routes · ${(len / 1000).toFixed(0)} km of track · ${nS} signals · ${nK} km pegs`;
-  updateLabels();
+  netStats = `${tracks.length} routes · ${(len / 1000).toFixed(0)} km of track · ${nS} signals · ${nK} km pegs (${nE} estimated)`;
+  $("about").innerHTML = `Rail Map ${VERSION}<br>${netStats}`;
+  applyVisibility();
+  lastTrack = null; lastProj = null;
+  if (last) update(last.ll, last.kmh);
 }
 
-function updateLabels() {
-  const z = map.getZoom(), el = document.getElementById("map");
-  el.classList.toggle("hide-km", z < 14);
-  el.classList.toggle("hide-sig", z < 13);
-  el.classList.toggle("hide-other", z < 15);
-}
-map.on("zoomend", updateLabels);
-
-// ---------- network storage / import ----------
-function tryStored() {
-  try { const s = localStorage.getItem("network"); if (s) { loadNetwork(JSON.parse(s)); return true; } } catch (e) { console.log(e); }
-  return false;
-}
-const fileInput = document.getElementById("file");
-fileInput.onchange = () => {
-  const f = fileInput.files[0]; if (!f) return;
-  const r = new FileReader();
-  r.onload = () => {
-    try {
-      const gj = JSON.parse(r.result);
-      if (!gj.features) throw new Error("Not a GeoJSON FeatureCollection");
-      loadNetwork(gj);
-      try { localStorage.setItem("network", r.result); } catch (e) { alert("Loaded, but could not save: " + e.message); }
-      document.getElementById("setup").style.display = "none";
-      fitAll();
-    } catch (e) { alert("Couldn't read that file: " + e.message); }
-  };
-  r.readAsText(f);
-  fileInput.value = "";
-};
-const pick = () => { document.getElementById("menu").style.display = "none"; fileInput.click(); };
-document.getElementById("bLoad").onclick = pick;
-document.getElementById("bLoad2").onclick = pick;
-document.getElementById("bMenu").onclick = () => {
-  const m = document.getElementById("menu"); m.style.display = m.style.display === "flex" ? "none" : "flex";
-};
-function fitAll() {
-  const b = L.latLngBounds([]); tracks.forEach(t => t.pts.forEach(p => b.extend(p)));
-  if (b.isValid()) { follow = false; setFollowBtn(); map.fitBounds(b, { padding: [30, 30] }); }
-}
-document.getElementById("bFit").onclick = () => { document.getElementById("menu").style.display = "none"; fitAll(); };
-
-if (!tryStored()) document.getElementById("setup").style.display = "flex";
-
-// ---------- live position ----------
-let follow = true;
-const setFollowBtn = () => document.getElementById("bFollow").classList.toggle("on", follow);
-document.getElementById("bFollow").onclick = () => { follow = !follow; setFollowBtn(); if (follow && last) map.panTo(last); };
-map.on("dragstart", () => { follow = false; setFollowBtn(); });
-
-const meIcon = L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13],
-  html: '<div style="width:26px;height:26px;border-radius:50%;background:#1e6bff;border:3px solid #fff;box-shadow:0 0 8px #000"></div>' });
-let me = null, acc = null, last = null, prev = null, dir = 0, lastTrack = null;
-
-function interpKm(t, along) {
+// km at a position along a track, to the metre
+function kmAt(t, along) {
   const ks = t.km; if (!ks.length) return null;
   let i = 0; while (i < ks.length && ks[i].along <= along) i++;
   const a = ks[i - 1], b = ks[i];
   if (a && b) {
-    const dk = b.km - a.km, da = b.along - a.along;
-    if (dk !== 0 && Math.abs(dk) <= 3 && da > 50) return { km: a.km + dk * (along - a.along) / da, exact: true };
+    const dk = b.km - a.km, da = b.along - a.along, per = da / Math.abs(dk);
+    if (dk !== 0 && Math.abs(dk) <= 3 && per > 500 && per < 1600)
+      return { km: a.km + dk * (along - a.along) / da, approx: false, slope: Math.sign(dk) };
   }
-  // fall back to nearest peg
-  let n = null, nd = Infinity;
-  for (const q of ks) { const d = Math.abs(q.along - along); if (d < nd) { nd = d; n = q; } }
-  return { km: n.km, exact: false, off: nd, ahead: (n.along - along) * (dir || 1) > 0 };
+  // outside a clean pair of pegs: extend from the nearest peg using the local direction of the numbering
+  let n = 0, nd = Infinity;
+  ks.forEach((q, j) => { const d = Math.abs(q.along - along); if (d < nd) { nd = d; n = j; } });
+  let slope = 0;
+  for (const j of [n, n - 1]) {
+    const p = ks[j], q = ks[j + 1];
+    if (p && q && p.km !== q.km && Math.abs(q.km - p.km) <= 3) { slope = Math.sign(q.km - p.km); break; }
+  }
+  if (!slope) return { km: ks[n].km, approx: true, slope: 0 };
+  return { km: ks[n].km + slope * (along - ks[n].along) / 1000, approx: nd > 1500, slope };
+}
+
+// ================= visibility / labels =================
+function applyVisibility() {
+  const z = map.getZoom(), el = $("map");
+  el.classList.toggle("hide-km", z < 13.5);
+  el.classList.toggle("hide-sig", z < 12.5);
+  el.classList.toggle("hide-other", z < 14.5);
+  el.classList.toggle("hide-est", !settings.showEst);
+  el.classList.toggle("hide-othm", !settings.showOther);
+}
+map.on("zoomend", applyVisibility);
+
+// ================= popups =================
+function kmText(k) { return k ? (k.approx ? "≈ " : "") + k.km.toFixed(3) + " km" : "—"; }
+function relText(t, along) {
+  if (!last || lastTrack !== t || !lastProj) return "";
+  const d = along - lastProj.along, ahead = d * (dir || 1) > 0;
+  return `<br>${fmtD(Math.abs(d))} ${ahead ? "ahead" : "behind"} along the track` +
+    (ahead && last.kmh > 3 ? ` · ${fmtT(Math.abs(d) / (last.kmh / 3.6))}` : "");
+}
+function showPointPopup(pt) {
+  const t = pt.track, k = t ? kmAt(t, pt.along) : null;
+  const title = pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
+    pt.kind === "signal" ? pt.name + (pt.approach ? " (approach)" : "") + (pt.shunt ? " (shunt)" : "") : (TYPE[pt.kind] || pt.name);
+  const note = pt.estimated ? "Estimated from peg spacing" : `Logged as "${pt.raw}"`;
+  L.popup({ offset: [0, -4] }).setLatLng(pt.ll).setContent(
+    `<b style="font-size:16px">${title}</b><br><span class="pk">${kmText(k)}</span>` +
+    (t ? relText(t, pt.along) : "") + `<br><small style="color:#8d97a8">${pt.route}<br>${note}</small>`).openOn(map);
+}
+map.on("click", e => {
+  if (!tracks.length) return;
+  const p = [e.latlng.lat, e.latlng.lng];
+  const mpp = 40075016 * Math.cos(rad(p[0])) / Math.pow(2, map.getZoom() + 8);
+  let best = null, bt = null;
+  for (const t of tracks) { const pr = project(t, p); if (!best || pr.d < best.d) { best = pr; bt = t; } }
+  if (!best || best.d > 35 * mpp) return;
+  L.popup().setLatLng(pointAt(bt, best.along)).setContent(
+    `<span class="pk">${kmText(kmAt(bt, best.along))}</span>${relText(bt, best.along)}<br><small style="color:#8d97a8">${bt.route}</small>`).openOn(map);
+});
+
+// ================= storage / import =================
+function importText(text, silent) {
+  try {
+    const gj = JSON.parse(text);
+    if (!gj.features) throw new Error("not a network file");
+    loadNetwork(gj);
+    try { localStorage.setItem("network", text); } catch (e) { toast("Loaded, but couldn't save it: " + e.message, 4000); }
+    $("setup").style.display = "none";
+    if (!silent) { toast("Network loaded · " + netStats, 3500); if (!last) fitAll(); }
+    return true;
+  } catch (e) { toast("Couldn't read that file: " + e.message, 4000); return false; }
+}
+// called by the Android side when a file is opened with / shared to Rail Map
+window.importNetworkB64 = b64 => {
+  const bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  importText(new TextDecoder().decode(bytes));
+};
+const fileInput = $("file");
+fileInput.onchange = () => {
+  const f = fileInput.files[0]; if (!f) return;
+  const r = new FileReader(); r.onload = () => importText(r.result); r.readAsText(f); fileInput.value = "";
+};
+const pick = () => { closeOv(); fileInput.click(); };
+$("bLoad").onclick = pick; $("bLoad2").onclick = pick;
+function fitAll() {
+  const b = L.latLngBounds([]); tracks.forEach(t => t.pts.forEach(p => b.extend(p)));
+  if (b.isValid()) { setFollow(false); map.fitBounds(b, { padding: [40, 40] }); }
+}
+$("bFit").onclick = () => { closeOv(); fitAll(); };
+$("bCache").onclick = async () => { if (window.caches) await caches.delete("tiles-v1"); toast("Saved map tiles cleared"); };
+
+// ================= overlays =================
+function openOv(id) { $(id).classList.add("show"); }
+function closeOv() { document.querySelectorAll(".sheetOverlay").forEach(o => o.classList.remove("show")); }
+document.querySelectorAll(".sheetOverlay").forEach(o => o.addEventListener("click", e => { if (e.target === o) closeOv(); }));
+$("bMenu").onclick = () => openOv("menuOv");
+$("bLayers").onclick = () => {
+  const order = ["street", "dark", "sat"], next = order[(order.indexOf(settings.style) + 1) % 3];
+  setStyle(next); toast({ street: "Street map", dark: "Night map", sat: "Satellite" }[next], 1200);
+};
+document.querySelectorAll("#styleSeg button").forEach(b => b.onclick = () => setStyle(b.dataset.s));
+document.querySelectorAll(".sw").forEach(sw => {
+  const k = sw.dataset.k; sw.classList.toggle("on", !!settings[k]);
+  sw.parentElement.onclick = () => {
+    settings[k] = !settings[k]; sw.classList.toggle("on", settings[k]); saveSettings(); applyVisibility();
+    if (last) update(last.ll, last.kmh);
+  };
+});
+$("sheet").addEventListener("click", e => {
+  if (e.target.closest("#list")) return;
+  $("sheet").classList.toggle("compact"); store.set("compact", $("sheet").classList.contains("compact"));
+});
+if (store.get("compact", false)) $("sheet").classList.add("compact");
+
+// search
+$("bSearch").onclick = () => { openOv("searchOv"); $("q").value = ""; renderResults(); setTimeout(() => $("q").focus(), 50); };
+$("q").oninput = renderResults;
+function renderResults() {
+  const q = $("q").value.trim().toLowerCase(), out = $("results");
+  if (!q) { out.innerHTML = '<div class="empty">Type a signal name or a km number</div>'; return; }
+  let hits = [];
+  if (/^\d+(\.\d+)?$/.test(q)) {
+    const v = parseFloat(q);
+    for (const t of tracks) {
+      const ks = t.km;
+      for (let i = 0; i < ks.length - 1; i++) {
+        const a = ks[i], b = ks[i + 1], lo = Math.min(a.km, b.km), hi = Math.max(a.km, b.km);
+        if (a.km !== b.km && Math.abs(b.km - a.km) <= 3 && v >= lo && v <= hi) {
+          const along = a.along + (b.along - a.along) * (v - a.km) / (b.km - a.km);
+          if (!hits.some(h => h.t === t && Math.abs(h.along - along) < 300))
+            hits.push({ label: v.toFixed(q.includes(".") ? 3 : 0) + " km", sub: t.route, ll: pointAt(t, along), col: COL.km, t, along });
+        }
+      }
+    }
+    if (!hits.length) points.filter(p => p.kind === "km" && p.name === q).forEach(p =>
+      hits.push({ label: p.name + " km", sub: p.route, ll: p.ll, col: COL.km, pt: p }));
+  }
+  points.filter(p => p.kind === "signal" && p.name.toLowerCase().startsWith(q)).forEach(p =>
+    hits.push({ label: p.name, sub: p.route, ll: p.ll, col: p.approach ? COL.approach : COL.signal, pt: p }));
+  points.filter(p => !["signal", "km", "marker"].includes(p.kind) && ((TYPE[p.kind] || "") + " " + (p.name || "")).toLowerCase().includes(q)).forEach(p =>
+    hits.push({ label: TYPE[p.kind] || p.name, sub: p.route, ll: p.ll, col: COL[p.kind] || COL.other, pt: p }));
+  hits = hits.slice(0, 40);
+  out.innerHTML = hits.length ? "" : '<div class="empty">Nothing found</div>';
+  hits.forEach(h => {
+    const d = document.createElement("div"); d.className = "r";
+    d.innerHTML = `<span class="dot" style="background:${h.col}"></span><b>${h.label}</b><span class="s">${h.sub}</span>`;
+    d.onclick = () => {
+      closeOv(); setFollow(false); map.flyTo(h.ll, Math.max(map.getZoom(), 15.5), { duration: .8 });
+      setTimeout(() => h.pt ? showPointPopup(h.pt) :
+        L.popup().setLatLng(h.ll).setContent(`<span class="pk">${kmText(kmAt(h.t, h.along))}</span>${relText(h.t, h.along)}<br><small style="color:#8d97a8">${h.sub}</small>`).openOn(map), 850);
+    };
+    out.appendChild(d);
+  });
+}
+
+// ================= live position =================
+let follow = true, last = null, lastFixAt = 0, dir = 0, lastTrack = null, lastProj = null, heading = null, me = null, acc = null;
+function setFollow(v) { follow = v; $("bFollow").classList.toggle("on", v); if (v && last) recenter(true); }
+$("bFollow").onclick = () => setFollow(!follow);
+map.on("dragstart", () => setFollow(false));
+
+const meIcon = L.divIcon({ className: "", iconSize: [40, 40], iconAnchor: [20, 20],
+  html: `<svg id="meArrow" viewBox="0 0 40 40" width="40" height="40" style="transition:transform .5s">
+      <path id="meCone" d="M20 0 L28 13 L12 13 Z" fill="#2f7bff" stroke="#fff" stroke-width="2" style="display:none"/>
+      <circle cx="20" cy="20" r="10" fill="#2f7bff" stroke="#fff" stroke-width="3"/></svg>` });
+
+function recenter(animate) {
+  if (!last) return;
+  let c = last.ll;
+  if (settings.lookahead && lastTrack && lastProj && dir) {
+    // centre on a point further along the track so the train sits low on screen with the line ahead visible
+    const sz = map.getSize(), px = Math.min(sz.y * 0.22, sz.x * 0.28), mpp = 40075016 * Math.cos(rad(c[0])) / Math.pow(2, map.getZoom() + 8);
+    c = pointAt(lastTrack, lastProj.along + dir * Math.min(px * mpp, 2000));
+  }
+  map.panTo(c, { animate, duration: .6, easeLinearity: .4 });
 }
 
 function onPos(pos) {
-  const c = pos.coords, ll = [c.latitude, c.longitude];
-  if (!me) { me = L.marker(ll, { icon: meIcon, zIndexOffset: 1000 }).addTo(map);
-             acc = L.circle(ll, { radius: c.accuracy, color: "#1e6bff", weight: 1, fillOpacity: .08 }).addTo(map);
-             map.setView(ll, 15); }
+  const c = pos.coords, ll = [c.latitude, c.longitude], now = pos.timestamp || Date.now();
+  let kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : null;
+  if (kmh == null && last) kmh = hav(last.ll, ll) / Math.max(.5, (now - last.t) / 1000) * 3.6;
+  kmh = kmh || 0;
+  if (c.heading != null && !isNaN(c.heading) && kmh > 3) heading = c.heading;
+  else if (last && hav(last.ll, ll) > 6) heading = bearing(last.ll, ll);
+
+  if (!me) {
+    me = L.marker(ll, { icon: meIcon, zIndexOffset: 2000, interactive: false }).addTo(map);
+    acc = L.circle(ll, { radius: c.accuracy, color: "#2f7bff", weight: 1, fillOpacity: .07, interactive: false }).addTo(map);
+    map.setView(ll, Math.max(map.getZoom(), 15));
+  }
   me.setLatLng(ll); acc.setLatLng(ll).setRadius(c.accuracy);
-  if (follow) map.panTo(ll, { animate: true, duration: .5 });
-  const kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : (prev ? hav(prev.ll, ll) / Math.max(.5, (pos.timestamp - prev.t) / 1000) * 3.6 : 0);
-  document.getElementById("speed").innerHTML = Math.round(kmh) + "<small>km/h · ±" + Math.round(c.accuracy) + " m</small>";
-  last = ll;
-  update(ll, c.heading, kmh);
-  prev = { ll, t: pos.timestamp };
+  const arrow = document.getElementById("meArrow"), cone = document.getElementById("meCone");
+  if (arrow) {
+    if (heading != null && kmh > 2) { cone.style.display = ""; arrow.style.transform = `rotate(${heading}deg)`; }
+    else cone.style.display = "none";
+  }
+  $("spd").textContent = Math.round(kmh);
+  const a = c.accuracy;
+  $("gps").querySelector("i").style.background = a <= 10 ? "var(--ok)" : a <= 30 ? "var(--warn)" : "var(--bad)";
+  $("gpsT").textContent = "±" + Math.round(a) + " m";
+  last = { ll, t: now, kmh }; lastFixAt = Date.now();
+  update(ll, kmh);
+  if (follow) recenter(true);
 }
 
-function update(ll, heading, kmh) {
+function update(ll, kmh) {
   if (!tracks.length) return;
-  // nearest track, preferring the one we were already on
   let best = null, bt = null;
   for (const t of tracks) {
-    const pr = project(t, ll);
-    const score = pr.d - (t === lastTrack ? 15 : 0);
+    const pr = project(t, ll), score = pr.d - (t === lastTrack ? 20 : 0);
     if (!best || score < best.score) { best = { ...pr, score }; bt = t; }
   }
-  const kmEl = document.getElementById("km"), sub = document.getElementById("kmSub"), ah = document.getElementById("ahead");
+  const kmEl = $("kmVal"), sub = $("kmSub"), tag = $("dirTag");
   if (best.d > 200) {
-    kmEl.textContent = "—"; sub.textContent = `Off mapped track (${fmtDist(best.d)} away)`;
-    ah.innerHTML = '<div class="row"><span class="nm" style="color:var(--dim);font-weight:400">Not on a mapped line</span></div>';
-    lastTrack = null; return;
+    kmEl.innerHTML = "—"; kmEl.classList.remove("approx"); tag.style.display = "none";
+    sub.textContent = `Off mapped track · ${fmtD(best.d)} away`;
+    $("nextNm").textContent = "—"; $("nextD").textContent = ""; $("nextT").textContent = "";
+    $("bar").firstElementChild.style.width = "0";
+    $("list").innerHTML = '<div class="empty">Not on a mapped line</div>'; $("behind").textContent = "";
+    lastTrack = null; lastProj = null; return;
   }
-  // direction of travel along this track
+  // direction of travel along the recorded line
+  if (lastTrack !== bt) dir = 0;
   const segB = bearing(bt.pts[best.seg], bt.pts[best.seg + 1]);
-  if (heading != null && !isNaN(heading) && kmh > 5) {
-    const diff = Math.cos(rad(heading - segB)); if (Math.abs(diff) > .3) dir = diff > 0 ? 1 : -1;
-  } else if (lastTrack === bt && bt._lastAlong != null) {
-    const dA = best.along - bt._lastAlong; if (Math.abs(dA) > 4) dir = dA > 0 ? 1 : -1;
-  }
-  bt._lastAlong = best.along; lastTrack = bt;
+  if (heading != null && kmh > 4) { const cd = Math.cos(rad(heading - segB)); if (Math.abs(cd) > .35) dir = cd > 0 ? 1 : -1; }
+  else if (lastTrack === bt && lastProj && kmh > 2) { const dA = best.along - lastProj.along; if (Math.abs(dA) > 4) dir = dA > 0 ? 1 : -1; }
+  lastTrack = bt; lastProj = best;
 
-  const k = interpKm(bt, best.along);
+  // km readout to the metre
+  const k = kmAt(bt, best.along);
   if (k) {
-    kmEl.textContent = k.exact ? "km " + k.km.toFixed(2) : "≈ " + k.km + " km";
-    sub.textContent = (k.exact ? "" : `${fmtDist(k.off)} ${k.ahead ? "to" : "past"} peg · `) + bt.route;
-  } else { kmEl.textContent = "—"; sub.textContent = bt.route; }
-
+    kmEl.innerHTML = (k.approx ? "≈" : "") + k.km.toFixed(3) + '<span class="unit">km</span>';
+    kmEl.classList.toggle("approx", k.approx);
+    if (k.slope && dir) { tag.style.display = ""; tag.textContent = k.slope * dir > 0 ? "▲ km rising" : "▼ km falling"; }
+    else tag.style.display = "none";
+  } else { kmEl.innerHTML = "—"; tag.style.display = "none"; }
   const d = dir || 1;
-  const ahead = bt.sig.filter(s => (s.along - best.along) * d > 5)
-    .sort((a, b) => (a.along - b.along) * d).slice(0, 4);
-  const misc = bt.misc.filter(s => (s.along - best.along) * d > 5 && (s.along - best.along) * d < 3000)
-    .sort((a, b) => (a.along - b.along) * d).slice(0, 2);
-  document.getElementById("aheadTitle").textContent = dir ? "Signals ahead" : "Signals ahead (direction not known yet)";
-  let html = ahead.length ? "" : '<div class="row"><span class="nm" style="color:var(--dim);font-weight:400">No more mapped signals this way</span></div>';
-  for (const s of ahead) {
-    html += `<div class="row"><span class="dot" style="background:${s.approach ? COLORS.approach : COLORS.signal}"></span>
-      <span class="nm">${s.name}</span><span class="ds">${fmtDist(Math.abs(s.along - best.along))}</span></div>`;
+  const nextPeg = bt.km.filter(q => (q.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d)[0];
+  sub.textContent = (nextPeg && dir ? `Next peg ${nextPeg.estimated ? "~" : ""}${nextPeg.name} in ${fmtD(Math.abs(nextPeg.along - best.along))} · ` : "") + bt.route;
+
+  // signals & features ahead
+  const v = kmh / 3.6, eta = m => kmh > 3 ? fmtT(m / v) : "";
+  const sigAhead = bt.sig.filter(s => (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
+  const sigBehind = bt.sig.filter(s => (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
+  const n0 = sigAhead[0];
+  if (n0) {
+    const dist = Math.abs(n0.along - best.along), c = n0.approach ? COL.approach : COL.signal;
+    $("nextNm").textContent = n0.name;
+    $("nextDot").style.background = c; $("nextDot").style.boxShadow = "0 0 12px " + c;
+    $("nextD").textContent = fmtD(dist);
+    $("nextT").textContent = dir ? (eta(dist) ? eta(dist) + " away" : (n0.approach ? "approach signal" : "")) : "direction not known yet";
+    const prevS = sigBehind[0], gap = prevS ? Math.abs(n0.along - prevS.along) : Math.max(dist, 2000);
+    $("bar").firstElementChild.style.width = Math.max(0, Math.min(100, 100 * (1 - dist / gap))) + "%";
+  } else {
+    $("nextNm").textContent = "None mapped"; $("nextD").textContent = ""; $("nextT").textContent = "";
+    $("bar").firstElementChild.style.width = "0";
   }
-  for (const s of misc) {
-    html += `<div class="row" style="font-size:15px"><span class="dot" style="background:${COLORS[s.kind]}"></span>
-      <span class="nm" style="font-weight:600">${s.kind === "speed" ? "Speed board" : s.name}</span><span class="ds">${fmtDist(Math.abs(s.along - best.along))}</span></div>`;
-  }
-  ah.innerHTML = html;
+  const items = sigAhead.slice(1, 5).map(s => ({ s, sig: true }))
+    .concat(settings.showOther ? bt.feat.filter(f => (f.along - best.along) * d > 3 && (f.along - best.along) * d < 5000).map(s => ({ s, sig: false })) : [])
+    .sort((a, b) => Math.abs(a.s.along - best.along) - Math.abs(b.s.along - best.along)).slice(0, 5);
+  $("list").innerHTML = items.length ? items.map(({ s, sig }) => {
+    const dist = Math.abs(s.along - best.along);
+    const col = sig ? (s.approach ? COL.approach : COL.signal) : (COL[s.kind] || COL.other);
+    const nm = sig ? s.name : (TYPE[s.kind] || s.name);
+    return `<div class="row"><span class="dot" style="background:${col}"></span><span class="nm">${nm}${sig && s.approach ? '<span class="ty">approach</span>' : ""}</span>
+      <span class="t num">${eta(dist)}</span><span class="ds num">${fmtD(dist)}</span></div>`;
+  }).join("") : '<div class="empty">Nothing else mapped ahead</div>';
+  const pb = sigBehind[0];
+  $("behind").textContent = pb && dir ? `Passed ${pb.name} · ${fmtD(Math.abs(pb.along - best.along))} behind` : "";
 }
 
-function onErr(e) { document.getElementById("kmSub").textContent = "GPS: " + e.message; }
-if (navigator.geolocation) {
-  navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-} else onErr({ message: "not available" });
+// GPS health
+setInterval(() => {
+  if (!lastFixAt || Date.now() - lastFixAt > 12000) {
+    $("gps").querySelector("i").style.background = "var(--bad)";
+    $("gpsT").textContent = lastFixAt ? "GPS lost" : "No fix";
+  }
+}, 3000);
+function onErr(e) { $("gpsT").textContent = "GPS off"; if (!last) $("kmSub").textContent = "GPS: " + e.message; }
 
-// simulation hook for testing: window.simulate([lat,lon], headingDeg, kmh)
-window.simulate = (ll, h, v) => onPos({ coords: { latitude: ll[0], longitude: ll[1], accuracy: 5, speed: v / 3.6, heading: h }, timestamp: Date.now() });
+// start
+{ const s = localStorage.getItem("network"); if (s) importText(s, true); else $("setup").style.display = "flex"; }
+if (navigator.geolocation) navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+else onErr({ message: "not available" });
+
+// testing hook: simulate([lat,lon], headingDeg, kmh, accuracy)
+window.simulate = (ll, h, v, a = 5) => onPos({ coords: { latitude: ll[0], longitude: ll[1], accuracy: a, speed: v / 3.6, heading: h }, timestamp: Date.now() });
 </script>
 </body>
 </html>
