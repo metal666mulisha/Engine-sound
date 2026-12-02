@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Rail Map</title>
+<link rel="stylesheet" href="leaflet/leaflet.css">
+<style>
+  :root { --bg:#0f1115; --panel:rgba(18,20,26,.92); --fg:#f2f4f8; --dim:#9aa3b2; --accent:#ffcc00; --sig:#ff3b30; --app:#ff9500; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:system-ui,-apple-system,Roboto,sans-serif; }
+  #map { position:absolute; inset:0; }
+  .panel { position:absolute; z-index:1000; background:var(--panel); border-radius:14px; box-shadow:0 4px 16px rgba(0,0,0,.5); }
+  #top { top:calc(env(safe-area-inset-top) + 8px); left:8px; right:8px; padding:10px 14px; display:flex; align-items:center; gap:14px; }
+  #km { font-size:34px; font-weight:800; color:var(--accent); line-height:1; white-space:nowrap; }
+  #kmSub { font-size:13px; color:var(--dim); margin-top:3px; }
+  #speed { margin-left:auto; text-align:right; font-size:26px; font-weight:700; }
+  #speed small { display:block; font-size:12px; color:var(--dim); font-weight:400; }
+  #bottom { bottom:calc(env(safe-area-inset-bottom) + 8px); left:8px; right:8px; padding:8px 12px; }
+  #bottom h4 { margin:2px 0 6px; font-size:12px; color:var(--dim); font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
+  .row { display:flex; align-items:center; padding:5px 0; border-top:1px solid rgba(255,255,255,.06); font-size:19px; }
+  .row:first-of-type { border-top:none; }
+  .row .nm { font-weight:700; flex:1; }
+  .row .ds { font-variant-numeric:tabular-nums; font-weight:600; }
+  .row .tag { font-size:12px; color:var(--dim); margin-left:8px; }
+  .dot { width:12px; height:12px; border-radius:50%; margin-right:10px; flex:none; }
+  #btns { position:absolute; z-index:1000; right:10px; top:calc(env(safe-area-inset-top) + 92px); display:flex; flex-direction:column; gap:10px; }
+  #btns button { width:52px; height:52px; border-radius:50%; border:none; background:var(--panel); color:var(--fg); font-size:22px; box-shadow:0 3px 10px rgba(0,0,0,.5); }
+  #btns button.on { background:#1e6bff; }
+  #setup { position:absolute; inset:0; z-index:2000; background:var(--bg); display:none; flex-direction:column; justify-content:center; align-items:center; padding:30px; text-align:center; gap:16px; }
+  #setup button, #menu button { font-size:18px; padding:14px 22px; border-radius:12px; border:none; background:#1e6bff; color:#fff; }
+  #menu { position:absolute; z-index:1500; right:70px; top:calc(env(safe-area-inset-top) + 92px); padding:12px; display:none; flex-direction:column; gap:10px; }
+  #menu button { background:#2a2f3a; font-size:16px; padding:12px 16px; text-align:left; }
+  #menu .info { font-size:12px; color:var(--dim); max-width:220px; }
+  .lbl { background:transparent; border:none; box-shadow:none; color:#fff; font-weight:700; text-shadow:0 0 3px #000,0 0 3px #000,0 0 3px #000; padding:0; }
+  .lbl:before { display:none; }
+  .lbl.km { color:var(--accent); font-size:12px; }
+  .lbl.sig { font-size:13px; }
+  .hide-km .lbl.km, .hide-sig .lbl.sig, .hide-other .lbl.oth { display:none; }
+  .lbl.oth { font-size:11px; color:#9fd3ff; font-weight:600; }
+  .leaflet-control-attribution { font-size:9px; opacity:.6; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top" class="panel">
+  <div>
+    <div id="km">—</div>
+    <div id="kmSub">Waiting for GPS…</div>
+  </div>
+  <div id="speed">–<small>km/h</small></div>
+</div>
+
+<div id="btns">
+  <button id="bFollow" class="on" title="Follow me">◎</button>
+  <button id="bLayer" title="Satellite / map">🛰</button>
+  <button id="bMenu" title="Menu">☰</button>
+</div>
+
+<div id="menu" class="panel">
+  <button id="bLoad">📂 Load / update network file</button>
+  <button id="bFit">🗺 Show whole network</button>
+  <div class="info" id="netInfo"></div>
+</div>
+
+<div id="bottom" class="panel">
+  <h4 id="aheadTitle">Signals ahead</h4>
+  <div id="ahead"><div class="row"><span class="nm" style="color:var(--dim);font-weight:400">Not on a mapped line yet</span></div></div>
+</div>
+
+<div id="setup">
+  <div style="font-size:26px;font-weight:800">Rail Map</div>
+  <div style="color:var(--dim)">Load your network file (network.geojson) to get started. It stays saved on the phone.</div>
+  <button id="bLoad2">📂 Load network file</button>
+</div>
+
+<input type="file" id="file" accept=".geojson,.json,application/json,application/geo+json,*/*" style="display:none">
+
+<script src="leaflet/leaflet.js"></script>
+<script>
+"use strict";
+// ---------- geometry helpers ----------
+const R = 6371000, rad = d => d * Math.PI / 180;
+function hav(a, b) {
+  const dl = rad(b[0] - a[0]), dn = rad(b[1] - a[1]);
+  const h = Math.sin(dl / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dn / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+  const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+// project point p onto polyline; returns {d: perpendicular metres, along: metres from start, seg}
+function project(track, p) {
+  const k = Math.cos(rad(p[0])), mx = 111320 * k, my = 110540;
+  let best = { d: Infinity, along: 0, seg: 0 };
+  const pts = track.pts, cum = track.cum;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const ax = pts[i][1] * mx, ay = pts[i][0] * my, bx = pts[i + 1][1] * mx, by = pts[i + 1][0] * my;
+    const px = p[1] * mx, py = p[0] * my, dx = bx - ax, dy = by - ay;
+    const L2 = dx * dx + dy * dy;
+    let t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const d = Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    if (d < best.d) best = { d, along: cum[i] + t * (cum[i + 1] - cum[i]), seg: i };
+  }
+  return best;
+}
+const fmtDist = m => m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.round(m / 10) * 10 + " m";
+
+// ---------- map ----------
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([-21.95, 148.1], 10);
+const street = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  { maxZoom: 19, subdomains: "abc", attribution: "© OpenStreetMap" });
+const sat = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  { maxZoom: 19, maxNativeZoom: 18, attribution: "Imagery © Esri" });
+let useSat = localStorage.getItem("sat") === "1";
+(useSat ? sat : street).addTo(map);
+document.getElementById("bLayer").onclick = () => {
+  map.removeLayer(useSat ? sat : street); useSat = !useSat;
+  (useSat ? sat : street).addTo(map); localStorage.setItem("sat", useSat ? "1" : "0");
+};
+
+const netLayer = L.layerGroup().addTo(map);
+let tracks = [], points = [];
+
+const COLORS = { signal: "#ff3b30", approach: "#ff9500", km: "#ffcc00", speed: "#34c759", neutral: "#bf5af2",
+                 crossing: "#ff2d55", marker: "#8e8e93", other: "#64d2ff" };
+
+function loadNetwork(gj) {
+  netLayer.clearLayers(); tracks = []; points = [];
+  for (const f of gj.features) {
+    const p = f.properties || {};
+    if (f.geometry.type === "LineString") {
+      const pts = f.geometry.coordinates.map(c => [c[1], c[0]]);
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
+      tracks.push({ route: p.route || "", pts, cum });
+      L.polyline(pts, { color: "#1e90ff", weight: 5, opacity: .85 }).addTo(netLayer);
+    }
+  }
+  for (const f of gj.features) {
+    if (f.geometry.type !== "Point") continue;
+    const p = f.properties || {}, ll = [f.geometry.coordinates[1], f.geometry.coordinates[0]];
+    // attach each point to the track it was recorded on (fallback: nearest track)
+    let bestT = null, bestP = null;
+    for (const t of tracks) {
+      const pr = project(t, ll);
+      const score = pr.d - (t.route === p.route ? 40 : 0);
+      if (!bestP || score < bestP.score) { bestT = t; bestP = { ...pr, score }; }
+    }
+    const pt = { ...p, ll, track: bestT, along: bestP ? bestP.along : 0 };
+    points.push(pt);
+    const kind = p.kind, col = kind === "signal" && p.approach ? COLORS.approach : (COLORS[kind] || COLORS.other);
+    const m = L.circleMarker(ll, {
+      radius: kind === "signal" ? 7 : kind === "km" ? 4 : 5,
+      color: "#000", weight: 1.5, fillColor: col, fillOpacity: 1
+    }).addTo(netLayer);
+    const label = kind === "km" ? p.name : kind === "marker" ? "$" : p.name;
+    m.bindTooltip(label, { permanent: true, direction: "right", offset: [6, 0],
+      className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") });
+    m.bindPopup(`<b>${p.name}${kind === "km" ? " km" : ""}</b><br>${kind}${p.approach ? " (p)" : ""}<br><small>${p.route}<br>logged as "${p.raw}"</small>`);
+  }
+  for (const t of tracks) {
+    t.sig = points.filter(q => q.track === t && q.kind === "signal").sort((a, b) => a.along - b.along);
+    t.km = points.filter(q => q.track === t && q.kind === "km").sort((a, b) => a.along - b.along);
+    t.misc = points.filter(q => q.track === t && ["neutral", "crossing", "speed"].includes(q.kind)).sort((a, b) => a.along - b.along);
+  }
+  const nS = points.filter(q => q.kind === "signal").length, nK = points.filter(q => q.kind === "km").length;
+  const len = tracks.reduce((s, t) => s + t.cum[t.cum.length - 1], 0);
+  document.getElementById("netInfo").textContent =
+    `${tracks.length} routes · ${(len / 1000).toFixed(0)} km of track · ${nS} signals · ${nK} km pegs`;
+  updateLabels();
+}
+
+function updateLabels() {
+  const z = map.getZoom(), el = document.getElementById("map");
+  el.classList.toggle("hide-km", z < 14);
+  el.classList.toggle("hide-sig", z < 13);
+  el.classList.toggle("hide-other", z < 15);
+}
+map.on("zoomend", updateLabels);
+
+// ---------- network storage / import ----------
+function tryStored() {
+  try { const s = localStorage.getItem("network"); if (s) { loadNetwork(JSON.parse(s)); return true; } } catch (e) { console.log(e); }
+  return false;
+}
+const fileInput = document.getElementById("file");
+fileInput.onchange = () => {
+  const f = fileInput.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const gj = JSON.parse(r.result);
+      if (!gj.features) throw new Error("Not a GeoJSON FeatureCollection");
+      loadNetwork(gj);
+      try { localStorage.setItem("network", r.result); } catch (e) { alert("Loaded, but could not save: " + e.message); }
+      document.getElementById("setup").style.display = "none";
+      fitAll();
+    } catch (e) { alert("Couldn't read that file: " + e.message); }
+  };
+  r.readAsText(f);
+  fileInput.value = "";
+};
+const pick = () => { document.getElementById("menu").style.display = "none"; fileInput.click(); };
+document.getElementById("bLoad").onclick = pick;
+document.getElementById("bLoad2").onclick = pick;
+document.getElementById("bMenu").onclick = () => {
+  const m = document.getElementById("menu"); m.style.display = m.style.display === "flex" ? "none" : "flex";
+};
+function fitAll() {
+  const b = L.latLngBounds([]); tracks.forEach(t => t.pts.forEach(p => b.extend(p)));
+  if (b.isValid()) { follow = false; setFollowBtn(); map.fitBounds(b, { padding: [30, 30] }); }
+}
+document.getElementById("bFit").onclick = () => { document.getElementById("menu").style.display = "none"; fitAll(); };
+
+if (!tryStored()) document.getElementById("setup").style.display = "flex";
+
+// ---------- live position ----------
+let follow = true;
+const setFollowBtn = () => document.getElementById("bFollow").classList.toggle("on", follow);
+document.getElementById("bFollow").onclick = () => { follow = !follow; setFollowBtn(); if (follow && last) map.panTo(last); };
+map.on("dragstart", () => { follow = false; setFollowBtn(); });
+
+const meIcon = L.divIcon({ className: "", iconSize: [26, 26], iconAnchor: [13, 13],
+  html: '<div style="width:26px;height:26px;border-radius:50%;background:#1e6bff;border:3px solid #fff;box-shadow:0 0 8px #000"></div>' });
+let me = null, acc = null, last = null, prev = null, dir = 0, lastTrack = null;
+
+function interpKm(t, along) {
+  const ks = t.km; if (!ks.length) return null;
+  let i = 0; while (i < ks.length && ks[i].along <= along) i++;
+  const a = ks[i - 1], b = ks[i];
+  if (a && b) {
+    const dk = b.km - a.km, da = b.along - a.along;
+    if (dk !== 0 && Math.abs(dk) <= 3 && da > 50) return { km: a.km + dk * (along - a.along) / da, exact: true };
+  }
+  // fall back to nearest peg
+  let n = null, nd = Infinity;
+  for (const q of ks) { const d = Math.abs(q.along - along); if (d < nd) { nd = d; n = q; } }
+  return { km: n.km, exact: false, off: nd, ahead: (n.along - along) * (dir || 1) > 0 };
+}
+
+function onPos(pos) {
+  const c = pos.coords, ll = [c.latitude, c.longitude];
+  if (!me) { me = L.marker(ll, { icon: meIcon, zIndexOffset: 1000 }).addTo(map);
+             acc = L.circle(ll, { radius: c.accuracy, color: "#1e6bff", weight: 1, fillOpacity: .08 }).addTo(map);
+             map.setView(ll, 15); }
+  me.setLatLng(ll); acc.setLatLng(ll).setRadius(c.accuracy);
+  if (follow) map.panTo(ll, { animate: true, duration: .5 });
+  const kmh = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : (prev ? hav(prev.ll, ll) / Math.max(.5, (pos.timestamp - prev.t) / 1000) * 3.6 : 0);
+  document.getElementById("speed").innerHTML = Math.round(kmh) + "<small>km/h · ±" + Math.round(c.accuracy) + " m</small>";
+  last = ll;
+  update(ll, c.heading, kmh);
+  prev = { ll, t: pos.timestamp };
+}
+
+function update(ll, heading, kmh) {
+  if (!tracks.length) return;
+  // nearest track, preferring the one we were already on
+  let best = null, bt = null;
+  for (const t of tracks) {
+    const pr = project(t, ll);
+    const score = pr.d - (t === lastTrack ? 15 : 0);
+    if (!best || score < best.score) { best = { ...pr, score }; bt = t; }
+  }
+  const kmEl = document.getElementById("km"), sub = document.getElementById("kmSub"), ah = document.getElementById("ahead");
+  if (best.d > 200) {
+    kmEl.textContent = "—"; sub.textContent = `Off mapped track (${fmtDist(best.d)} away)`;
+    ah.innerHTML = '<div class="row"><span class="nm" style="color:var(--dim);font-weight:400">Not on a mapped line</span></div>';
+    lastTrack = null; return;
+  }
+  // direction of travel along this track
+  const segB = bearing(bt.pts[best.seg], bt.pts[best.seg + 1]);
+  if (heading != null && !isNaN(heading) && kmh > 5) {
+    const diff = Math.cos(rad(heading - segB)); if (Math.abs(diff) > .3) dir = diff > 0 ? 1 : -1;
+  } else if (lastTrack === bt && bt._lastAlong != null) {
+    const dA = best.along - bt._lastAlong; if (Math.abs(dA) > 4) dir = dA > 0 ? 1 : -1;
+  }
+  bt._lastAlong = best.along; lastTrack = bt;
+
+  const k = interpKm(bt, best.along);
+  if (k) {
+    kmEl.textContent = k.exact ? "km " + k.km.toFixed(2) : "≈ " + k.km + " km";
+    sub.textContent = (k.exact ? "" : `${fmtDist(k.off)} ${k.ahead ? "to" : "past"} peg · `) + bt.route;
+  } else { kmEl.textContent = "—"; sub.textContent = bt.route; }
+
+  const d = dir || 1;
+  const ahead = bt.sig.filter(s => (s.along - best.along) * d > 5)
+    .sort((a, b) => (a.along - b.along) * d).slice(0, 4);
+  const misc = bt.misc.filter(s => (s.along - best.along) * d > 5 && (s.along - best.along) * d < 3000)
+    .sort((a, b) => (a.along - b.along) * d).slice(0, 2);
+  document.getElementById("aheadTitle").textContent = dir ? "Signals ahead" : "Signals ahead (direction not known yet)";
+  let html = ahead.length ? "" : '<div class="row"><span class="nm" style="color:var(--dim);font-weight:400">No more mapped signals this way</span></div>';
+  for (const s of ahead) {
+    html += `<div class="row"><span class="dot" style="background:${s.approach ? COLORS.approach : COLORS.signal}"></span>
+      <span class="nm">${s.name}</span><span class="ds">${fmtDist(Math.abs(s.along - best.along))}</span></div>`;
+  }
+  for (const s of misc) {
+    html += `<div class="row" style="font-size:15px"><span class="dot" style="background:${COLORS[s.kind]}"></span>
+      <span class="nm" style="font-weight:600">${s.kind === "speed" ? "Speed board" : s.name}</span><span class="ds">${fmtDist(Math.abs(s.along - best.along))}</span></div>`;
+  }
+  ah.innerHTML = html;
+}
+
+function onErr(e) { document.getElementById("kmSub").textContent = "GPS: " + e.message; }
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+} else onErr({ message: "not available" });
+
+// simulation hook for testing: window.simulate([lat,lon], headingDeg, kmh)
+window.simulate = (ll, h, v) => onPos({ coords: { latitude: ll[0], longitude: ll[1], accuracy: 5, speed: v / 3.6, heading: h }, timestamp: Date.now() });
+</script>
+</body>
+</html>
