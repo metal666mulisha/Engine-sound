@@ -130,11 +130,11 @@ class MainActivity : AppCompatActivity() {
     // "Open with Rail Map" / "Share to Rail Map" for a network.geojson file
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        val uri: Uri? = when (intent.action) {
+        val uri: Uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND ->
                 if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             else -> null
         } ?: return
         try {
