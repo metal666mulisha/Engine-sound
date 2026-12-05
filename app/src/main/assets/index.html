@@ -197,7 +197,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.3";
+const VERSION = "1.4";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -340,6 +340,7 @@ function mergeLines(raw) {
 }
 
 function loadNetwork(gj) {
+  const sigDots = [];
   netLayer.clearLayers(); tracks = []; points = [];
   const raw = [];
   for (const f of gj.features) {
@@ -367,6 +368,15 @@ function loadNetwork(gj) {
     const kind = p.kind, est = !!p.estimated, main = kind === "km" || kind === "signal";
     const col = kind === "signal" ? (p.shunt ? COL.shunt : p.approach ? COL.approach : COL.signal) : (COL[kind] || COL.other);
     const cls = (est ? "est " : "") + (main ? "" : "othm");
+    // signals on the same spot (pairs on dual track) share one dot: "Bg25 / Bg23"
+    if (kind === "signal") {
+      const twin = sigDots.find(d => hav(d.ll, ll) < 6);
+      if (twin) {
+        twin.names.push(p.name); twin.pts.push(pt);
+        twin.m.setTooltipContent(twin.names.join(" / "));
+        continue;
+      }
+    }
     const m = L.circleMarker(ll, {
       radius: kind === "signal" ? 7 : kind === "km" ? 4.5 : 5, className: cls, bubblingMouseEvents: false,
       color: est ? col : "#000", weight: est ? 2 : 1.5, fillColor: col, fillOpacity: est ? 0 : 1
@@ -375,7 +385,8 @@ function loadNetwork(gj) {
       kind === "neutral" ? "N" : kind === "crossing" ? "LX" : p.name;
     m.bindTooltip(label, { permanent: true, direction: "right", offset: [7, 0],
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
-    m.on("click", () => showPointPopup(pt));
+    if (kind === "signal") { const d = { ll, m, names: [p.name], pts: [pt] }; sigDots.push(d); m.on("click", () => showPointPopup(pt, d.pts)); }
+    else m.on("click", () => showPointPopup(pt));
   }
   // Recordings overlap (same rails logged on different trips), so give every track ALL points lying on it,
   // not just the ones snapped to it. Each copy carries its own 'along' for that track. Duplicates of the
@@ -449,11 +460,13 @@ function relText(t, along) {
   return `<br>${fmtD(Math.abs(d))} ${ahead ? "ahead" : "behind"} along the track` +
     (ahead && last.kmh > 3 ? ` · ${fmtT(Math.abs(d) / (last.kmh / 3.6))}` : "");
 }
-function showPointPopup(pt) {
+function showPointPopup(pt, group) {
   const t = pt.track, k = t ? kmAt(t, pt.along) : null;
-  const title = pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
-    pt.kind === "signal" ? pt.name + (pt.approach ? " (approach)" : "") + (pt.shunt ? " (shunt)" : "") : (TYPE[pt.kind] || pt.name);
-  const note = pt.estimated ? "Estimated from peg spacing" : `Logged as "${pt.raw}"`;
+  const sigName = q => q.name + (q.approach ? " (approach)" : "") + (q.shunt ? " (shunt)" : "");
+  const many = group && group.length > 1;
+  const title = many ? group.map(sigName).join(" / ") : pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
+    pt.kind === "signal" ? sigName(pt) : (TYPE[pt.kind] || pt.name);
+  const note = many ? group.map(q => `${q.name}: "${q.raw}"`).join("<br>") : pt.estimated ? "Estimated from peg spacing" : `Logged as "${pt.raw}"`;
   L.popup({ offset: [0, -4] }).setLatLng(pt.ll).setContent(
     `<b style="font-size:16px">${title}</b><br><span class="pk">${kmText(k)}</span>` +
     (t ? relText(t, pt.along) : "") + `<br><small style="color:#8d97a8">${pt.route}<br>${note}</small>`).openOn(map);
