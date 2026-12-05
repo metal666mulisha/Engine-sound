@@ -174,7 +174,7 @@
   <div class="opt"><div>All signals<small>Off: only signals for the way you're travelling (Up or Down)</small></div><div class="sw" data-k="allSigs"></div></div>
   <div class="opt"><div>Look ahead<small>Keeps more of the track ahead of you on screen</small></div><div class="sw" data-k="lookahead"></div></div>
   <div class="opt"><div>Estimated km pegs<small>Pegs worked out from spacing (shown as ~N)</small></div><div class="sw" data-k="showEst"></div></div>
-  <div class="opt"><div>Other markers<small>$ marks, speed boards, neutral sections, crossings</small></div><div class="sw" data-k="showOther"></div></div>
+  <div class="opt"><div>Other markers<small>$ signals, station protection magnets (Sp), neutral sections (N), protected level crossings (LX)</small></div><div class="sw" data-k="showOther"></div></div>
   <div class="sec">NETWORK</div>
   <button class="btn" id="bLoad">📂&nbsp; Load / update network file</button>
   <button class="btn" id="bFit">🗺&nbsp; Show whole network</button>
@@ -200,7 +200,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.7";
+const VERSION = "1.8";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -289,7 +289,7 @@ setStyle(settings.style);
 // ================= network =================
 const COL = { signal: "#ff453a", up: "#ff453a", down: "#2fd3ff", unk: "#e5e5ea", approach: "#ff9f0a", shunt: "#bf5af2", km: "#ffd60a", speed: "#30d158", neutral: "#bf5af2",
               crossing: "#ff375f", marker: "#8e8e93", other: "#64d2ff" };
-const TYPE = { speed: "Speed board", neutral: "Neutral section", crossing: "Level crossing", marker: "$ marker", other: "Marker" };
+const TYPE = { speed: "Station protection magnet", neutral: "Neutral section", crossing: "Protected level crossing", marker: "$ signal (number not logged)", other: "Marker" };
 const netLayer = L.layerGroup().addTo(map);
 let tracks = [], points = [], netStats = "";
 
@@ -409,7 +409,7 @@ function loadNetwork(gj) {
     }).addTo(netLayer);
     const label = kind === "signal" ? sigSpan(p) : kind === "km" ? (est ? "~" : "") + p.name : kind === "marker" ? "$" : kind === "speed" ? "Sp" :
       kind === "neutral" ? "N" : kind === "crossing" ? "LX" : p.name;
-    m.bindTooltip(label, { permanent: true, direction: "right", offset: [7, 0],
+    m.bindTooltip(label, { permanent: true, direction: kind === "km" ? "left" : "right", offset: [kind === "km" ? -7 : 7, 0],
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
     if (kind === "signal") { const d = { ll, m, names: [p.name], pts: [pt] }; sigDots.push(d); m.on("click", () => showPointPopup(pt, d.pts)); }
     else m.on("click", () => showPointPopup(pt));
