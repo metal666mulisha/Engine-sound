@@ -52,7 +52,8 @@
   #list .row { display:flex; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:17px; }
   #list .dot { width:11px; height:11px; border-radius:50%; margin-right:11px; flex:none; }
   #list .nm { font-weight:700; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  #list .ty { font-size:12px; color:var(--dim); margin-left:6px; font-weight:500; }
+  #list .ty { font-size:12px; color:var(--dim); margin-left:8px; font-weight:800; letter-spacing:.04em; }
+  #next .ty { display:block; font-size:13px; font-weight:800; letter-spacing:.06em; margin-top:4px; }
   #list .ds { font-weight:700; margin-left:10px; }
   #list .t { font-size:12px; color:var(--dim); width:52px; text-align:right; }
   #behind { font-size:12px; color:var(--dim); padding-top:6px; border-top:1px solid var(--line); }
@@ -169,6 +170,7 @@
     <button data-s="street">Street</button><button data-s="dark">Night</button><button data-s="sat">Satellite</button>
   </div>
   <div class="sec">DISPLAY</div>
+  <div class="opt" style="display:block"><div>Signal colours<small><span style="color:#ff453a;font-weight:800">● Up</span> (13–20) &nbsp; <span style="color:#2fd3ff;font-weight:800">● Down</span> (21–29) &nbsp; ◯ ring = approach<br>Up 14 home · 16 main · 18 loop &nbsp;|&nbsp; Down 27 home · 25 main · 23 loop</small></div></div>
   <div class="opt"><div>Look ahead<small>Keeps more of the track ahead of you on screen</small></div><div class="sw" data-k="lookahead"></div></div>
   <div class="opt"><div>Estimated km pegs<small>Pegs worked out from spacing (shown as ~N)</small></div><div class="sw" data-k="showEst"></div></div>
   <div class="opt"><div>Other markers<small>$ marks, speed boards, neutral sections, crossings</small></div><div class="sw" data-k="showOther"></div></div>
@@ -197,7 +199,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.4";
+const VERSION = "1.5";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -284,7 +286,7 @@ function setStyle(s) {
 setStyle(settings.style);
 
 // ================= network =================
-const COL = { signal: "#ff453a", approach: "#ff9f0a", shunt: "#bf5af2", km: "#ffd60a", speed: "#30d158", neutral: "#bf5af2",
+const COL = { signal: "#ff453a", up: "#ff453a", down: "#2fd3ff", unk: "#e5e5ea", approach: "#ff9f0a", shunt: "#bf5af2", km: "#ffd60a", speed: "#30d158", neutral: "#bf5af2",
               crossing: "#ff375f", marker: "#8e8e93", other: "#64d2ff" };
 const TYPE = { speed: "Speed board", neutral: "Neutral section", crossing: "Level crossing", marker: "$ marker", other: "Marker" };
 const netLayer = L.layerGroup().addTo(map);
@@ -339,6 +341,21 @@ function mergeLines(raw) {
   return out;
 }
 
+// ================= signal direction & road (Aurizon numbering pattern) =================
+// 13-20 = Up signals, 21-29 = Down signals. 30+ looked up from the route maps (Up or Down map set).
+// At crossing loops: Up 14 home, 16 main line, 18 loop;  Down 27 home, 25 main line, 23 loop.
+const DIR30 = {"BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
+function sigInfo(p) {
+  const m = /^([A-Za-z]{2})(\d+)/.exec(p.name || ""); if (!m) return { dir: "", role: "", col: COL.unk };
+  const loc = m[1].toUpperCase(), n = +m[2];
+  let dir = n >= 13 && n <= 20 ? "U" : n >= 21 && n <= 29 ? "D" : (DIR30[loc + n] || "");
+  const role = { 14: "home", 16: "main line", 18: "loop", 27: "home", 25: "main line", 23: "loop" }[n] || "";
+  const col = dir === "U" ? COL.up : dir === "D" ? COL.down : COL.unk;
+  const words = [dir === "U" ? "Up" : dir === "D" ? "Down" : "Direction unknown", p.approach ? (role ? "approach to " + role : "approach") : role].filter(Boolean);
+  return { dir, role, col, tag: (dir === "U" ? "UP" : dir === "D" ? "DOWN" : "?") + (role ? " · " + (p.approach ? "appr " : "") + role.replace(" line", "") : p.approach ? " · appr" : ""), text: words.join(" · ") };
+}
+const sigSpan = p => `<span style="color:${sigInfo(p).col}">${p.name}</span>`;
+
 function loadNetwork(gj) {
   const sigDots = [];
   netLayer.clearLayers(); tracks = []; points = [];
@@ -366,22 +383,23 @@ function loadNetwork(gj) {
     const pt = { ...p, ll, track: bt, along: bp ? bp.along : 0 };
     points.push(pt);
     const kind = p.kind, est = !!p.estimated, main = kind === "km" || kind === "signal";
-    const col = kind === "signal" ? (p.shunt ? COL.shunt : p.approach ? COL.approach : COL.signal) : (COL[kind] || COL.other);
+    const col = kind === "signal" ? (p.shunt ? COL.shunt : sigInfo(p).col) : (COL[kind] || COL.other);
     const cls = (est ? "est " : "") + (main ? "" : "othm");
     // signals on the same spot (pairs on dual track) share one dot: "Bg25 / Bg23"
     if (kind === "signal") {
       const twin = sigDots.find(d => hav(d.ll, ll) < 6);
       if (twin) {
         twin.names.push(p.name); twin.pts.push(pt);
-        twin.m.setTooltipContent(twin.names.join(" / "));
+        twin.m.setTooltipContent(twin.pts.map(sigSpan).join(" / "));
         continue;
       }
     }
     const m = L.circleMarker(ll, {
       radius: kind === "signal" ? 7 : kind === "km" ? 4.5 : 5, className: cls, bubblingMouseEvents: false,
-      color: est ? col : "#000", weight: est ? 2 : 1.5, fillColor: col, fillOpacity: est ? 0 : 1
+      color: est || (kind === "signal" && p.approach) ? col : "#000", weight: est ? 2 : kind === "signal" && p.approach ? 3.5 : 1.5,
+      fillColor: kind === "signal" && p.approach ? "#000" : col, fillOpacity: est ? 0 : 1
     }).addTo(netLayer);
-    const label = kind === "km" ? (est ? "~" : "") + p.name : kind === "marker" ? "$" : kind === "speed" ? "Sp" :
+    const label = kind === "signal" ? sigSpan(p) : kind === "km" ? (est ? "~" : "") + p.name : kind === "marker" ? "$" : kind === "speed" ? "Sp" :
       kind === "neutral" ? "N" : kind === "crossing" ? "LX" : p.name;
     m.bindTooltip(label, { permanent: true, direction: "right", offset: [7, 0],
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
@@ -462,9 +480,9 @@ function relText(t, along) {
 }
 function showPointPopup(pt, group) {
   const t = pt.track, k = t ? kmAt(t, pt.along) : null;
-  const sigName = q => q.name + (q.approach ? " (approach)" : "") + (q.shunt ? " (shunt)" : "");
+  const sigName = q => sigSpan(q) + (q.shunt ? " (shunt)" : "") + `<br><small style="color:${sigInfo(q).col};font-weight:700">${sigInfo(q).text}</small>`;
   const many = group && group.length > 1;
-  const title = many ? group.map(sigName).join(" / ") : pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
+  const title = many ? group.map(sigName).join("<br>") : pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
     pt.kind === "signal" ? sigName(pt) : (TYPE[pt.kind] || pt.name);
   const note = many ? group.map(q => `${q.name}: "${q.raw}"`).join("<br>") : pt.estimated ? "Estimated from peg spacing" : `Logged as "${pt.raw}"`;
   L.popup({ offset: [0, -4] }).setLatLng(pt.ll).setContent(
@@ -561,7 +579,7 @@ function renderResults() {
       hits.push({ label: p.name + " km", sub: p.route, ll: p.ll, col: COL.km, pt: p }));
   }
   points.filter(p => p.kind === "signal" && p.name.toLowerCase().startsWith(q)).forEach(p =>
-    hits.push({ label: p.name, sub: p.route, ll: p.ll, col: p.approach ? COL.approach : COL.signal, pt: p }));
+    hits.push({ label: p.name, sub: p.route, ll: p.ll, col: sigInfo(p).col, pt: p }));
   points.filter(p => !["signal", "km", "marker"].includes(p.kind) && ((TYPE[p.kind] || "") + " " + (p.name || "")).toLowerCase().includes(q)).forEach(p =>
     hits.push({ label: TYPE[p.kind] || p.name, sub: p.route, ll: p.ll, col: COL[p.kind] || COL.other, pt: p }));
   hits = hits.slice(0, 40);
@@ -669,8 +687,8 @@ function update(ll, kmh) {
   const sigBehind = bt.sig.filter(s => (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
   const n0 = sigAhead[0];
   if (n0) {
-    const dist = Math.abs(n0.along - best.along), c = n0.approach ? COL.approach : COL.signal;
-    $("nextNm").textContent = n0.name;
+    const dist = Math.abs(n0.along - best.along), si = sigInfo(n0), c = si.col;
+    $("nextNm").innerHTML = `${n0.name}<span class="ty" style="color:${c}">${si.tag}</span>`;
     $("nextDot").style.background = c; $("nextDot").style.boxShadow = "0 0 12px " + c;
     $("nextD").textContent = fmtD(dist);
     $("nextT").textContent = dir ? (eta(dist) ? eta(dist) + " away" : (n0.approach ? "approach signal" : "")) : "direction not known yet";
@@ -685,9 +703,10 @@ function update(ll, kmh) {
     .sort((a, b) => Math.abs(a.s.along - best.along) - Math.abs(b.s.along - best.along)).slice(0, 5);
   $("list").innerHTML = items.length ? items.map(({ s, sig }) => {
     const dist = Math.abs(s.along - best.along);
-    const col = sig ? (s.approach ? COL.approach : COL.signal) : (COL[s.kind] || COL.other);
+    const si = sig ? sigInfo(s) : null, col = sig ? si.col : (COL[s.kind] || COL.other);
     const nm = sig ? s.name : (TYPE[s.kind] || s.name);
-    return `<div class="row"><span class="dot" style="background:${col}"></span><span class="nm">${nm}${sig && s.approach ? '<span class="ty">approach</span>' : ""}</span>
+    const dot = sig && s.approach ? `border:3px solid ${col};background:transparent` : `background:${col}`;
+    return `<div class="row"><span class="dot" style="${dot}"></span><span class="nm">${nm}${sig ? `<span class="ty" style="color:${col}">${si.tag}</span>` : ""}</span>
       <span class="t num">${eta(dist)}</span><span class="ds num">${fmtD(dist)}</span></div>`;
   }).join("") : '<div class="empty">Nothing else mapped ahead</div>';
   const pb = sigBehind[0];
