@@ -200,7 +200,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.6";
+const VERSION = "1.7";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -347,11 +347,14 @@ function mergeLines(raw) {
 // At crossing loops: Up 14 home, 16 main line, 18 loop;  Down 27 home, 25 main line, 23 loop.
 // location codes on the dual-line sections of the route maps (Hay Point to Wotonga, Coppabella to Ingsdon)
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
+const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
   const m = /^([A-Za-z]{2})(\d+)/.exec(p.name || ""); if (!m) return { dir: "", role: "", col: COL.unk };
   const loc = m[1].toUpperCase(), n = +m[2];
   let dir = n >= 13 && n <= 20 ? "U" : n >= 21 && n <= 29 ? "D" : (DIR30[loc + n] || "");
+  // Newlands line (Abbot Point - North Goonyella maps): numbering runs the other way, 13-20 are Down
+  if ((FLIP.has(loc) || (loc === "NG" && n >= 15 && n <= 20)) && n <= 29) dir = dir === "U" ? "D" : dir === "D" ? "U" : dir;
   // dual-line sections (route maps label an Up line and a Down line): no main/loop, say which line instead
   const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : DUAL.has(loc) ? "" :
     ({ 14: "home", 16: "main line", 18: "loop", 27: "home", 25: "main line", 23: "loop" }[n] || "");
@@ -432,9 +435,7 @@ function loadNetwork(gj) {
     t.km = onTrack(t, ["km"]);
     t.feat = onTrack(t, ["speed", "neutral", "crossing", "other"]);
     // which direction (Up/Down) is "forward" along this line: signals you logged facing you vote for it
-    let v = 0;
-    for (const q of t.sig) if (q.route === t.route && !q.flag && !q.adjacent && !q.filled) { const dd = sigInfo(q).dir; v += dd === "U" ? 1 : dd === "D" ? -1 : 0; }
-    t.fwd = v > 0 ? "U" : v < 0 ? "D" : "";
+    t.facing = t.sig.filter(q => q.route === t.route && !q.flag && !q.adjacent && !q.filled && sigInfo(q).dir);
   }
   window.sigDots = sigDots;
   const nS = points.filter(q => q.kind === "signal").length, nK = points.filter(q => q.kind === "km").length;
@@ -657,6 +658,13 @@ function onPos(pos) {
 }
 
 let travelDir = "";
+// Up/Down for moving forward along a line at this spot: the nearest signals you logged facing you decide
+function fwdAt(t, along) {
+  const near = (t.facing || []).slice().sort((a, b) => Math.abs(a.along - along) - Math.abs(b.along - along)).slice(0, 3);
+  if (near[0] && Math.abs(near[0].along - along) < 60) return sigInfo(near[0]).dir; // right at a signal you logged
+  const v = near.reduce((s, q) => s + (sigInfo(q).dir === "U" ? 1 : -1), 0);
+  return v > 0 ? "U" : v < 0 ? "D" : "";
+}
 // fade signals for the other direction on the map (unless "All signals" is on)
 function dimDots() {
   for (const dd of (window.sigDots || [])) {
@@ -698,14 +706,17 @@ function update(ll, kmh) {
     else tag.style.display = "none";
   } else { kmEl.innerHTML = "—"; tag.style.display = "none"; }
   const d = dir || 1;
-  travelDir = dir && bt.fwd ? (dir > 0 ? bt.fwd : bt.fwd === "U" ? "D" : "U") : "";
+  const fw = fwdAt(bt, best.along);
+  travelDir = dir && fw ? (dir > 0 ? fw : fw === "U" ? "D" : "U") : "";
   dimDots();
   const nextPeg = bt.km.filter(q => (q.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d)[0];
   sub.textContent = (travelDir ? (travelDir === "U" ? "UP" : "DOWN") + (settings.allSigs ? " · all signals" : "") + " · " : "") + (nextPeg && dir ? `Next peg ${nextPeg.estimated ? "~" : ""}${nextPeg.name} in ${fmtD(Math.abs(nextPeg.along - best.along))} · ` : "") + bt.route;
 
   // signals & features ahead
   const v = kmh / 3.6, eta = m => kmh > 3 ? fmtT(m / v) : "";
-  const mine = s => settings.allSigs || !travelDir || !sigInfo(s).dir || sigInfo(s).dir === travelDir;
+  // judge each signal by the direction that applies where IT is (Up/Down naming changes at North Goonyella)
+  const dirThere = a => { const f = fwdAt(bt, a); return !dir || !f ? "" : dir > 0 ? f : f === "U" ? "D" : "U"; };
+  const mine = s => { if (settings.allSigs) return true; const sd = sigInfo(s).dir, td = dirThere(s.along); return !sd || !td || sd === td; };
   const sigAhead = bt.sig.filter(s => mine(s) && (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
   const sigBehind = bt.sig.filter(s => mine(s) && (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
   const n0 = sigAhead[0];
