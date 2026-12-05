@@ -197,7 +197,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.1";
+const VERSION = "1.3";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -290,15 +290,69 @@ const TYPE = { speed: "Speed board", neutral: "Neutral section", crossing: "Leve
 const netLayer = L.layerGroup().addTo(map);
 let tracks = [], points = [], netStats = "";
 
+// Blend overlapping recordings into one network: longest recording first, then only the
+// parts of each other recording that aren't already covered (more than SAME m from a kept line).
+function mergeLines(raw) {
+  const SAME = 25, MINLEN = 120, STEP = 30, CELL = 0.002;
+  const lenOf = pts => { let L = 0; for (let i = 1; i < pts.length; i++) L += hav(pts[i - 1], pts[i]); return L; };
+  const dens = pts => { // extra vertices every STEP m so coverage is checked along straights too
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], n = Math.ceil(hav(a, b) / STEP);
+      for (let k = 1; k <= n; k++) out.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    }
+    return out;
+  };
+  const grid = new Map(), key = (la, lo) => Math.floor(la / CELL) + "," + Math.floor(lo / CELL);
+  const addSegs = pts => { for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const k1 = key(Math.min(a[0], b[0]), Math.min(a[1], b[1])), k2 = key(Math.max(a[0], b[0]), Math.max(a[1], b[1]));
+    const [r1, c1] = k1.split(",").map(Number), [r2, c2] = k2.split(",").map(Number);
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+      const kk = r + "," + c; if (!grid.has(kk)) grid.set(kk, []); grid.get(kk).push([a, b]);
+    }
+  } };
+  const near = p => {
+    const r0 = Math.floor(p[0] / CELL), c0 = Math.floor(p[1] / CELL);
+    const mx = 111320 * Math.cos(rad(p[0])), my = 110540, px = p[1] * mx, py = p[0] * my;
+    for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) {
+      for (const [a, b] of grid.get(r + "," + c) || []) {
+        const ax = a[1] * mx, ay = a[0] * my, dx = b[1] * mx - ax, dy = b[0] * my - ay, L2 = dx * dx + dy * dy;
+        let u = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+        if (Math.hypot(px - ax - u * dx, py - ay - u * dy) < SAME) return true;
+      }
+    }
+    return false;
+  };
+  const out = [];
+  raw.map(r => ({ ...r, len: lenOf(r.pts) })).sort((a, b) => b.len - a.len).forEach(r => {
+    const pts = dens(r.pts), cov = pts.map(near);
+    let i = 0;
+    while (i < pts.length) {
+      if (cov[i]) { i++; continue; }
+      let j = i; while (j + 1 < pts.length && !cov[j + 1]) j++;
+      const run = pts.slice(Math.max(0, i - 1), Math.min(pts.length, j + 2)); // reach back onto the line it branches from
+      if (lenOf(run) >= MINLEN) { out.push({ route: r.route, pts: run }); addSegs(run); }
+      i = j + 1;
+    }
+  });
+  return out;
+}
+
 function loadNetwork(gj) {
   netLayer.clearLayers(); tracks = []; points = [];
+  const raw = [];
   for (const f of gj.features) {
     if (!f.geometry || f.geometry.type !== "LineString") continue;
-    const p = f.properties || {}, pts = f.geometry.coordinates.map(c => [c[1], c[0]]), cum = [0];
-    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + hav(pts[i - 1], pts[i]));
-    tracks.push({ route: p.route || "Track", pts, cum });
-    L.polyline(pts, { color: "#000", weight: 9, opacity: .35, interactive: false }).addTo(netLayer);
-    L.polyline(pts, { color: "#3d8bff", weight: 5, opacity: .95, interactive: false }).addTo(netLayer);
+    const p = f.properties || {}, pts = f.geometry.coordinates.map(c => [c[1], c[0]]);
+    if (pts.length > 1) raw.push({ route: p.route || "Track", pts });
+  }
+  for (const m of mergeLines(raw)) {
+    const cum = [0];
+    for (let i = 1; i < m.pts.length; i++) cum.push(cum[i - 1] + hav(m.pts[i - 1], m.pts[i]));
+    tracks.push({ route: m.route, pts: m.pts, cum });
+    L.polyline(m.pts, { color: "#000", weight: 9, opacity: .35, interactive: false }).addTo(netLayer);
+    L.polyline(m.pts, { color: "#3d8bff", weight: 5, opacity: .95, interactive: false }).addTo(netLayer);
   }
   for (const f of gj.features) {
     if (!f.geometry || f.geometry.type !== "Point") continue;
@@ -323,11 +377,26 @@ function loadNetwork(gj) {
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
     m.on("click", () => showPointPopup(pt));
   }
+  // Recordings overlap (same rails logged on different trips), so give every track ALL points lying on it,
+  // not just the ones snapped to it. Each copy carries its own 'along' for that track. Duplicates of the
+  // same peg/signal from different recordings (same kind + name within 150 m) are kept once.
+  const NEAR = 35;
+  const onTrack = (t, kinds) => {
+    const out = [];
+    for (const q of points) {
+      if (!kinds.includes(q.kind)) continue;
+      let along, d;
+      if (q.track === t) { along = q.along; d = 0; } else { const pr = project(t, q.ll); along = pr.along; d = pr.d; }
+      if (d <= NEAR) out.push(q.track === t ? q : { ...q, along, track: t });
+    }
+    out.sort((a, b) => a.along - b.along);
+    return out.filter((q, i) => !out.slice(Math.max(0, i - 6), i).some(r =>
+      r.kind === q.kind && String(r.name) === String(q.name) && Math.abs(r.along - q.along) < 150));
+  };
   for (const t of tracks) {
-    const on = q => q.track === t;
-    t.sig = points.filter(q => on(q) && q.kind === "signal").sort((a, b) => a.along - b.along);
-    t.km = points.filter(q => on(q) && q.kind === "km").sort((a, b) => a.along - b.along);
-    t.feat = points.filter(q => on(q) && ["speed", "neutral", "crossing", "other"].includes(q.kind)).sort((a, b) => a.along - b.along);
+    t.sig = onTrack(t, ["signal"]);
+    t.km = onTrack(t, ["km"]);
+    t.feat = onTrack(t, ["speed", "neutral", "crossing", "other"]);
   }
   const nS = points.filter(q => q.kind === "signal").length, nK = points.filter(q => q.kind === "km").length;
   const nE = points.filter(q => q.kind === "km" && q.estimated).length;
