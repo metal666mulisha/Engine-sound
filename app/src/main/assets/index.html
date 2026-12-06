@@ -47,6 +47,12 @@
   #next .ds { margin-left:auto; text-align:right; }
   #next .ds .d { font-size:28px; font-weight:800; line-height:1.05; }
   #next .ds .t { font-size:13px; color:var(--dim); }
+  #road { display:none; gap:8px; align-items:center; margin:0 0 8px; }
+  #road .lab { font-size:11px; color:var(--dim); font-weight:700; letter-spacing:.1em; flex:none; }
+  #road button { flex:1; min-height:44px; border-radius:12px; border:2px solid var(--panel2); background:var(--panel2); color:var(--ink); font:800 15px/1.1 inherit; padding:4px 6px; }
+  #road button small { display:block; font-size:11px; font-weight:700; color:var(--dim); margin-top:2px; }
+  #road button.on { border-color:#ffd60a; background:rgba(255,214,10,.14); }
+  #road button.guess { border-style:dashed; border-color:#ffd60a; }
   #bar { height:5px; background:var(--panel2); border-radius:3px; overflow:hidden; margin:0 0 6px; }
   #bar div { height:100%; width:0; background:linear-gradient(90deg,var(--app),var(--sig)); transition:width .6s; }
   #list .row { display:flex; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:17px; }
@@ -157,6 +163,7 @@
     <div><div class="k">NEXT SIGNAL</div><div class="nm" id="nextNm">—</div></div>
     <div class="ds"><div class="d num" id="nextD"></div><div class="t num" id="nextT"></div></div>
   </div>
+  <div id="road"><span class="lab">ROAD</span><button id="roadA"></button><button id="roadB"></button></div>
   <div id="bar"><div></div></div>
   <div id="list"><div class="empty">Not on a mapped line yet</div></div>
   <div id="behind"></div>
@@ -177,6 +184,7 @@
   <div class="opt"><div>Other markers<small>$ signals, station protection magnets (Sp), neutral sections (N), protected level crossings (LX)</small></div><div class="sw" data-k="showOther"></div></div>
   <div class="sec">NETWORK</div>
   <button class="btn" id="bLoad">📂&nbsp; Load / update network file</button>
+  <button class="btn" id="bOsm">🛤&nbsp; Download track detail (for main/loop detection)</button>
   <button class="btn" id="bFit">🗺&nbsp; Show whole network</button>
   <button class="btn" id="bCache">🧹&nbsp; Clear saved map tiles</button>
   <div class="about" id="about"></div>
@@ -200,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "1.9";
+const VERSION = "2.0";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -341,6 +349,118 @@ function mergeLines(raw) {
   });
   return out;
 }
+
+
+// ================= which road am I on? (dual line / main & loop) =================
+// OpenStreetMap draws each road separately. We download those lines once (stored for offline), then while you
+// are on a stretch with two roads side by side we average your distance to each and pick the closer one.
+// You can always override with the ROAD buttons.
+let osm = [], osmGrid = new Map();
+const OG = 0.001; // ~100 m grid cells
+const ogKey = (la, lo) => Math.floor(la / OG) + "," + Math.floor(lo / OG);
+function indexOsm() {
+  osmGrid = new Map();
+  osm.forEach((w, wi) => { for (let i = 0; i < w.length - 1; i++) {
+    const a = w[i], b = w[i + 1];
+    const r1 = Math.floor(Math.min(a[0], b[0]) / OG), r2 = Math.floor(Math.max(a[0], b[0]) / OG);
+    const c1 = Math.floor(Math.min(a[1], b[1]) / OG), c2 = Math.floor(Math.max(a[1], b[1]) / OG);
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) { const k = r + "," + c; if (!osmGrid.has(k)) osmGrid.set(k, []); osmGrid.get(k).push([wi, i]); }
+  } });
+}
+// nearest point of each OSM way within maxD metres: [{wi, d, x, y}] (x,y local metres)
+function osmNear(p, maxD) {
+  const mx = 111320 * Math.cos(rad(p[0])), my = 110540, px = p[1] * mx, py = p[0] * my;
+  const r0 = Math.floor(p[0] / OG), c0 = Math.floor(p[1] / OG), best = new Map();
+  for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) for (const [wi, i] of osmGrid.get(r + "," + c) || []) {
+    const a = osm[wi][i], b = osm[wi][i + 1];
+    const ax = a[1] * mx, ay = a[0] * my, dx = b[1] * mx - ax, dy = b[0] * my - ay, L2 = dx * dx + dy * dy;
+    let u = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+    const qx = ax + u * dx, qy = ay + u * dy, d = Math.hypot(px - qx, py - qy);
+    if (d <= maxD && (!best.has(wi) || d < best.get(wi).d)) best.set(wi, { wi, d, x: qx - px, y: qy - py });
+  }
+  return [...best.values()].sort((a, b) => a.d - b.d);
+}
+// the two roads at a spot, as signed side offsets (+ = right of the line's forward direction)
+function twoRoads(t, along) {
+  const p = pointAt(t, along), q = pointAt(t, along + 15);
+  const near = osmNear(p, 18);
+  if (near.length < 2) return null;
+  const mx = 111320 * Math.cos(rad(p[0])), fx = (q[1] - p[1]) * mx, fy = (q[0] - p[0]) * 110540, fl = Math.hypot(fx, fy) || 1;
+  const side = n => (n.x * fy - n.y * fx) / fl; // cross product: + right
+  const a = near[0], b = near.find(n => Math.abs(side(n) - side(a)) > 2.5);
+  if (!b) return null;
+  const [L, Rr] = side(a) < side(b) ? [a, b] : [b, a];
+  return { p, left: { ...L, off: side(L) }, right: { ...Rr, off: side(Rr) } };
+}
+// for a pair of signals: which side (L/R) is the road the recording followed (= the logged signal's road)
+function pairSide(t, q) {
+  if (q._side !== undefined) return q._side;
+  let sum = 0, n = 0;
+  for (let a = q.along - 300; a <= q.along + 300; a += 25) {
+    const tr = twoRoads(t, a); if (!tr) continue;
+    const rec = pointAt(t, a), dl = osmNear(rec, 25).find(x => x.wi === tr.left.wi), dr = osmNear(rec, 25).find(x => x.wi === tr.right.wi);
+    if (dl && dr) { sum += dl.d - dr.d; n++; }
+  }
+  q._side = n >= 3 && Math.abs(sum / n) > .6 ? (sum < 0 ? "L" : "R") : "";
+  return q._side;
+}
+const road = { ema: 0, n: 0, run: 0, lastAlong: null, manual: "", manualAt: 0, track: null, out: 0 };
+function roadUpdate(t, along, ll) {
+  if (road.track !== t) { Object.assign(road, { ema: 0, n: 0, run: 0, lastAlong: null, manual: "", track: t, out: 0 }); }
+  const moved = road.lastAlong == null ? 0 : Math.abs(along - road.lastAlong); road.lastAlong = along;
+  const tr = osm.length ? twoRoads(t, along) : null;
+  if (!tr) { road.out += moved; if (road.out > 300) { road.ema = 0; road.n = 0; road.run = 0; if (road.out > 800) road.manual = ""; } return null; }
+  road.out = 0;
+  const near = osmNear(ll, 30), dl = near.find(x => x.wi === tr.left.wi), dr = near.find(x => x.wi === tr.right.wi);
+  if (dl && dr && moved < 400) {
+    const diff = dl.d - dr.d, k = road.n < 5 ? 1 / (road.n + 1) : .2; // running average of (dist to left road − dist to right road)
+    road.ema = road.ema + k * (diff - road.ema); road.n++; road.run += moved;
+  }
+  const gap = Math.abs(tr.right.off - tr.left.off);
+  const guess = road.n ? (road.ema < 0 ? "L" : "R") : "";
+  const sure = road.n >= 6 && road.run >= 150 && Math.abs(road.ema) > Math.max(1.2, gap * .3);
+  return { guess, sure, side: road.manual || (sure ? guess : "") };
+}
+function loadOsm() { try { const s = localStorage.getItem("osmRail"); if (s) { osm = JSON.parse(s); indexOsm(); } } catch (e) {} }
+async function fetchOsm(quiet) {
+  if (!tracks.length) { if (!quiet) toast("Load your network file first", 3000); return; }
+  let S = 90, W = 180, N = -90, E = -180;
+  for (const t of tracks) for (const p of t.pts) { S = Math.min(S, p[0]); N = Math.max(N, p[0]); W = Math.min(W, p[1]); E = Math.max(E, p[1]); }
+  S -= .01; W -= .01; N += .01; E += .01;
+  if (!quiet) toast("Downloading track detail…", 20000);
+  const q = `[out:json][timeout:90];way["railway"~"^(rail|light_rail|narrow_gauge)$"](${S.toFixed(4)},${W.toFixed(4)},${N.toFixed(4)},${E.toFixed(4)});out geom;`;
+  try {
+    const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded" } });
+    if (!r.ok) throw new Error("server said " + r.status);
+    const js = await r.json();
+    // keep only ways that run near your mapped lines
+    const near = new Set(); for (const t of tracks) for (let a = 0; a < t.cum[t.cum.length - 1]; a += 50) { const p = pointAt(t, a); near.add(ogKey(p[0], p[1])); }
+    const hit = p => { const r0 = Math.floor(p[0] / OG), c0 = Math.floor(p[1] / OG); for (let r = r0 - 1; r <= r0 + 1; r++) for (let c = c0 - 1; c <= c0 + 1; c++) if (near.has(r + "," + c)) return true; return false; };
+    osm = js.elements.filter(e => e.type === "way" && e.geometry && e.geometry.some(g => hit([g.lat, g.lon])))
+      .map(e => e.geometry.map(g => [+g.lat.toFixed(6), +g.lon.toFixed(6)]));
+    indexOsm(); for (const t of tracks) for (const q of t.sig) delete q._side;
+    try { localStorage.setItem("osmRail", JSON.stringify(osm)); localStorage.setItem("osmRailAt", Date.now()); } catch (e) {}
+    toast(`Track detail saved · ${osm.length} track lines`, 3500);
+  } catch (e) { if (!quiet) toast("Couldn't download track detail (" + e.message + "). Try again with signal.", 5000); }
+}
+let roadPick = null; // buttons state for the current pair
+function setRoadUI(pair, st) {
+  const box = $("road");
+  if (!pair) { box.style.display = "none"; roadPick = null; return; }
+  box.style.display = "flex";
+  const [a, b] = pair.btns; roadPick = pair;
+  const lab = q => `${q.name}<small>${(sigInfo(q).role || "road").replace(" line", "")}</small>`;
+  $("roadA").innerHTML = lab(a.q); $("roadB").innerHTML = lab(b.q);
+  for (const [el, x] of [[$("roadA"), a], [$("roadB"), b]]) {
+    el.classList.toggle("on", !!st.side && st.side === x.side);
+    el.classList.toggle("guess", !st.side && st.guess === x.side);
+  }
+}
+for (const [id, i] of [["roadA", 0], ["roadB", 1]]) $(id).addEventListener("click", () => {
+  if (!roadPick) return; const sd = roadPick.btns[i].side;
+  road.manual = road.manual === sd ? "" : sd; road.manualAt = Date.now();
+  if (last) update(last.ll, last.kmh);
+});
 
 // ================= signal direction & road (Aurizon numbering pattern) =================
 // 13-20 = Up signals, 21-29 = Down signals. 30+ looked up from the route maps (Up or Down map set).
@@ -688,7 +808,7 @@ function update(ll, kmh) {
     $("nextNm").textContent = "—"; $("nextD").textContent = ""; $("nextT").textContent = "";
     $("bar").firstElementChild.style.width = "0";
     $("list").innerHTML = '<div class="empty">Not on a mapped line</div>'; $("behind").textContent = "";
-    lastTrack = null; lastProj = null; travelDir = ""; dimDots(); return;
+    lastTrack = null; lastProj = null; travelDir = ""; dimDots(); setRoadUI(null); return;
   }
   // direction of travel along the recorded line
   if (lastTrack !== bt) dir = 0;
@@ -722,7 +842,26 @@ function update(ll, kmh) {
     if (dir && s.route === bt.route && typeof s.flag === "boolean") return (dir > 0) !== s.flag;
     const sd = sigInfo(s).dir, td = dirThere(s.along); return !sd || !td || sd === td;
   };
-  const sigAhead = bt.sig.filter(s => mine(s) && (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
+  // which road: pairs (two signals on one spot) ahead within 2.5 km
+  const rs = roadUpdate(bt, best.along, ll);
+  let pairUI = null; const hide = new Set();
+  if (rs && dir) {
+    const cand = bt.sig.filter(q => mine(q) && (q.along - best.along) * d > 3 && (q.along - best.along) * d < 2500)
+      .sort((a, b) => Math.abs(a.along - best.along) - Math.abs(b.along - best.along));
+    const used = new Set(), pairs = [];
+    for (const q of cand) { if (used.has(q)) continue;
+      const mate = cand.filter(p => p !== q && !used.has(p) && hav(p.ll, q.ll) < 6);
+      if (mate.length === 1) { pairs.push([q, mate[0]]); used.add(q); used.add(mate[0]); } }
+    for (const ps of pairs) {
+      const rec = ps.find(q => !q.adjacent) || ps[0], oth = ps.find(q => q !== rec);
+      const rside = pairSide(bt, rec); if (!rside) continue;
+      const oside = rside === "L" ? "R" : "L";
+      if (!pairUI) pairUI = { btns: [{ q: rec, side: rside }, { q: oth, side: oside }] };
+      if (rs.side) hide.add(rs.side === rside ? oth : rec);
+    }
+  }
+  setRoadUI(pairUI, rs || {});
+  const sigAhead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
   const sigBehind = bt.sig.filter(s => mine(s) && (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
   const n0 = sigAhead[0];
   if (n0) {
@@ -763,6 +902,9 @@ function onErr(e) { $("gpsT").textContent = "GPS off"; if (!last) $("kmSub").tex
 
 // start
 { const s = localStorage.getItem("network"); if (s) importText(s, true); else $("setup").style.display = "flex"; }
+loadOsm();
+{ let at = 0; try { at = +localStorage.getItem("osmRailAt") || 0; } catch (e) {} if (tracks.length && (!osm.length || Date.now() - at > 60 * 864e5)) fetchOsm(true); }
+$("bOsm").addEventListener("click", () => fetchOsm(false));
 if (navigator.geolocation) navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 else onErr({ message: "not available" });
 
