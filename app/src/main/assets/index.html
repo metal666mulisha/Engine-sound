@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.1";
+const VERSION = "2.2";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -849,7 +849,7 @@ function update(ll, kmh) {
   let pairUI = null; const hide = new Set();
   if (dir) {
     const ahead = q => (q.along - best.along) * d > 3;
-    const cand = bt.sig.filter(q => mine(q) && (q.along - best.along) * d > -1500 && (q.along - best.along) * d < 2500)
+    const cand = bt.sig.filter(q => mine(q) && (q.along - best.along) * d > -4000 && (q.along - best.along) * d < 2500)
       .sort((a, b) => (ahead(b) - ahead(a)) || Math.abs(a.along - best.along) - Math.abs(b.along - best.along));
     const used = new Set(), pairs = [];
     for (const q of cand) { if (used.has(q)) continue;
