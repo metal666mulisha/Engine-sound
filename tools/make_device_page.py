@@ -24,10 +24,10 @@ parts = [
     "// ---- copied from the Rail Map app (tools/make_device_page.py) ----",
     "const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;",
     "const COL = { up: '', down: '', unk: '' };",
-    "let tracks = [], points = [];",
+    "let tracks = [], points = [], gradeFeats = [];",
     grab_func("hav"), grab_func("project"), grab_func("pointAt"), grab_func("mergeLines"),
     grab_line("const DUAL ="), grab_line("const ROLE_OF ="), grab_line("const FLIP ="), grab_line("const DIR30 ="),
-    grab_func("sigInfo"), grab_func("linkAt"), grab_func("fwdAt"),
+    grab_func("sigInfo"), grab_func("linkAt"), grab_func("fwdAt"), grab_func("attachGrades"),
     (root / "device/convert_main.js").read_text(encoding="utf-8"),
 ]
 js = "\n".join(parts)

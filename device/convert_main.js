@@ -1,20 +1,22 @@
 // ---- network.geojson -> rail.bin for the T-Display-S3 (same rules as the phone app) ----
 // Layout (little-endian, every field 4 bytes):
-//   header : "RSG1", version, nT, nP, nS, nK, nF, lat0, lon0
+//   header : "RSG1", version(2), nT, nP, nS, nK, nF, lat0, lon0, nG
 //   track  : p0, pn, len, linkE, linkEAlong, linkEDir, linkS, linkSAlong, linkSDir, s0, sn, k0, kn, f0, fn, spare  (16 fields)
 //   point  : dlat, dlon, cum            (dlat/dlon relative to lat0/lon0)
 //   signal : name[8], along, facing, dirc, role, flags, pair, dlat, dlon
 //   peg    : along, km
 //   feat   : along, kind
+//   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
 const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
-  tracks = []; points = [];
+  tracks = []; points = []; gradeFeats = [];
   const raw = [];
   for (const f of gj.features) {
     if (!f.geometry || f.geometry.type !== "LineString") continue;
     const p = f.properties || {}, pts = f.geometry.coordinates.map(c => [c[1], c[0]]);
+    if (p.kind === "grade") { gradeFeats.push({ ...p, pts }); continue; }
     if (pts.length > 1) raw.push({ route: p.route || "Track", pts });
   }
   for (const m of mergeLines(raw)) {
@@ -49,6 +51,7 @@ function buildNetwork(gj) {
     t.sig = onTrack(t, ["signal"]);
     t.km = onTrack(t, ["km"]);
     t.feat = onTrack(t, ["speed", "neutral", "crossing", "other"]);
+    t.grades = attachGrades(t);
     t.facing = t.sig.filter(q => q.route === t.route && !q.flag && !q.adjacent && !q.filled && sigInfo(q).dir);
   }
 }
@@ -59,7 +62,7 @@ function convert(gj) {
   let la = 0, lo = 0, n = 0;
   for (const t of tracks) for (const p of t.pts) { la += p[0]; lo += p[1]; n++; }
   const lat0 = Math.fround(la / n), lon0 = Math.fround(lo / n);
-  const T = [], P = [], S = [], K = [], Fe = [];
+  const T = [], P = [], S = [], K = [], Fe = [], G = [];
   for (const t of tracks) { t.idx = T.length; T.push(t); }
   for (const t of tracks) {
     t.p0 = P.length; for (let i = 0; i < t.pts.length; i++) P.push([t.pts[i][0] - lat0, t.pts[i][1] - lon0, t.cum[i]]);
@@ -83,21 +86,23 @@ function convert(gj) {
     for (const k of t.km) { const v = typeof k.km === "number" ? k.km : parseFloat(k.name); if (isFinite(v)) K.push([k.along, v]); }
     t.f0 = Fe.length;
     for (const f of t.feat) Fe.push([f.along, FEAT_CODE[f.kind] || 4]);
+    t.g0 = G.length;
+    for (const g of t.grades) G.push([t.idx, g.a0, g.a1, g.grade === "LEVEL" ? -1 : g.grade ? parseInt(g.grade.slice(3)) || 0 : 0, g.rise]);
     t.sn = S.length - t.s0; t.kn = K.length - t.k0; t.fn = Fe.length - t.f0;
   }
-  const HDR = 9 * 4, TR = 16 * 4, PT = 12, SG = 8 + 8 * 4, PG = 8, FT = 8;
-  const size = HDR + T.length * TR + P.length * PT + S.length * SG + K.length * PG + Fe.length * FT;
+  const HDR = 10 * 4, GR = 20, TR = 16 * 4, PT = 12, SG = 8 + 8 * 4, PG = 8, FT = 8;
+  const size = HDR + T.length * TR + P.length * PT + S.length * SG + K.length * PG + Fe.length * FT + G.length * GR;
   const buf = new ArrayBuffer(size), dv = new DataView(buf);
   let o = 0;
   const i32 = v => { dv.setInt32(o, v, true); o += 4; }, f32 = v => { dv.setFloat32(o, v, true); o += 4; };
   "RSG1".split("").forEach(c => { dv.setUint8(o++, c.charCodeAt(0)); });
-  i32(1); i32(T.length); i32(P.length); i32(S.length); i32(K.length); i32(Fe.length); f32(lat0); f32(lon0);
+  i32(2); i32(T.length); i32(P.length); i32(S.length); i32(K.length); i32(Fe.length); f32(lat0); f32(lon0); i32(G.length);
   for (const t of T) {
     const lE = linkAt(t, true), lS = linkAt(t, false);
     i32(t.p0); i32(t.pts.length); f32(t.cum[t.cum.length - 1]);
     i32(lE ? lE.t.idx : -1); f32(lE ? lE.along : 0); i32(lE ? lE.dir : 0);
     i32(lS ? lS.t.idx : -1); f32(lS ? lS.along : 0); i32(lS ? lS.dir : 0);
-    i32(t.s0); i32(t.sn); i32(t.k0); i32(t.kn); i32(t.f0); i32(t.fn); i32(0);
+    i32(t.s0); i32(t.sn); i32(t.k0); i32(t.kn); i32(t.f0); i32(t.fn); i32(t.g0);
   }
   for (const p of P) { f32(p[0]); f32(p[1]); f32(p[2]); }
   for (const s of S) {
@@ -108,7 +113,8 @@ function convert(gj) {
   }
   for (const k of K) { f32(k[0]); f32(k[1]); }
   for (const f of Fe) { f32(f[0]); i32(f[1]); }
+  for (const g of G) { i32(g[0]); f32(g[1]); f32(g[2]); i32(g[3]); i32(g[4]); }
   const len = T.reduce((a, t) => a + t.cum[t.cum.length - 1], 0);
-  return { buf, stats: `${T.length} line sections · ${(len / 1000).toFixed(0)} km · ${S.length} signals · ${K.length} km pegs` };
+  return { buf, stats: `${T.length} line sections · ${(len / 1000).toFixed(0)} km · ${S.length} signals · ${K.length} km pegs · ${G.length} gradient sections` };
 }
 if (typeof module !== "undefined") module.exports = { convert };

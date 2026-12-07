@@ -134,7 +134,7 @@
 
 <div id="top" class="panel">
   <div id="kmBox">
-    <div id="kmLbl"><span>KILOMETRE</span><span class="dirTag" id="dirTag" style="display:none"></span></div>
+    <div id="kmLbl"><span>KILOMETRE</span><span class="dirTag" id="dirTag" style="display:none"></span><span class="dirTag" id="gradeTag" style="display:none"></span></div>
     <div id="kmVal" class="num">—</div>
     <div id="kmSub">Waiting for GPS…</div>
   </div>
@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.4";
+const VERSION = "2.5";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -489,12 +489,13 @@ function sigInfo(p) {
 const sigSpan = p => `<span style="color:${sigInfo(p).col}">${p.name}</span>`;
 
 function loadNetwork(gj) {
-  const sigDots = [];
+  const sigDots = []; gradeFeats = [];
   netLayer.clearLayers(); tracks = []; points = [];
   const raw = [];
   for (const f of gj.features) {
     if (!f.geometry || f.geometry.type !== "LineString") continue;
     const p = f.properties || {}, pts = f.geometry.coordinates.map(c => [c[1], c[0]]);
+    if (p.kind === "grade") { gradeFeats.push({ ...p, pts }); continue; }
     if (pts.length > 1) raw.push({ route: p.route || "Track", pts });
   }
   for (const m of mergeLines(raw)) {
@@ -560,6 +561,7 @@ function loadNetwork(gj) {
     t.feat = onTrack(t, ["speed", "neutral", "crossing", "other"]);
     // which direction (Up/Down) is "forward" along this line: signals you logged facing you vote for it
     delete t._linkE; delete t._linkS;
+    t.grades = attachGrades(t);
     t.facing = t.sig.filter(q => q.route === t.route && !q.flag && !q.adjacent && !q.filled && sigInfo(q).dir);
   }
   window.sigDots = sigDots;
@@ -783,6 +785,30 @@ function onPos(pos) {
 }
 
 let travelDir = "";
+// ================= gradients (from the route map profiles, stored in the network file) =================
+let gradeFeats = [];
+function attachGrades(t) {
+  const out = [];
+  for (const g of gradeFeats) {
+    if (g.pts.length < 2) continue;
+    const p0 = project(t, g.pts[0]), p1 = project(t, g.pts[g.pts.length - 1]);
+    if (p0.d > 40 || p1.d > 40) continue;
+    let len = 0; for (let i = 1; i < g.pts.length; i++) len += hav(g.pts[i - 1], g.pts[i]);
+    if (Math.abs(p1.along - p0.along) < 0.6 * len) continue;
+    if (project(t, g.pts[g.pts.length >> 1]).d > 40) continue;
+    const a0 = Math.min(p0.along, p1.along), a1 = Math.max(p0.along, p1.along);
+    if (out.some(o => Math.min(a1, o.a1) - Math.max(a0, o.a0) > 0.3 * (a1 - a0))) continue;
+    out.push({ a0, a1, grade: g.grade || "", rise: (g.rise || 0) * Math.sign(p1.along - p0.along), checked: !!g.checked });
+  }
+  return out.sort((a, b) => a.a0 - b.a0);
+}
+const gradeAt = (t, along) => (t.grades || []).find(g => g.a0 <= along && along <= g.a1) || null;
+function gradeText(g, d) {
+  const r = g.rise * d, fig = g.grade === "LEVEL" ? "" : g.grade ? g.grade.replace("in", " in ") : "";
+  if (g.grade === "LEVEL" || (!r && !fig)) return { arrow: "▬", text: "Level", col: "#aeaeb2" };
+  return { arrow: r > 0 ? "▲" : r < 0 ? "▼" : "◆", text: (fig || (r > 0 ? "rising" : "falling")) + (r > 0 && fig ? " rising" : r < 0 && fig ? " falling" : ""),
+           col: r > 0 ? "#ff9f0a" : r < 0 ? "#30d158" : "#aeaeb2" };
+}
 // where a line section runs out, which section carries on (blended recordings are cut where they overlap)
 function linkAt(t, atEnd) {
   const key = atEnd ? "_linkE" : "_linkS";
@@ -853,6 +879,9 @@ function update(ll, kmh) {
     if (k.slope && dir) { tag.style.display = ""; tag.textContent = k.slope * dir > 0 ? "▲ km rising" : "▼ km falling"; }
     else tag.style.display = "none";
   } else { kmEl.innerHTML = "—"; tag.style.display = "none"; }
+  const gTag = $("gradeTag"), gNow = gradeAt(bt, best.along);
+  if (gNow && dir) { const gt = gradeText(gNow, dir); gTag.style.display = ""; gTag.style.color = gt.col; gTag.textContent = gt.arrow + " " + gt.text; }
+  else gTag.style.display = "none";
   const d = dir || 1;
   const fw = fwdAt(bt, best.along);
   travelDir = dir && fw ? (dir > 0 ? fw : fw === "U" ? "D" : "U") : "";
@@ -900,6 +929,12 @@ function update(ll, kmh) {
   // signals ahead: this section, then on into the section that carries on where this one ends (up to 2 more)
   const ahead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).map(s => ({ s, dist: (s.along - best.along) * d }));
   const feats = settings.showOther ? bt.feat.filter(f => (f.along - best.along) * d > 3 && (f.along - best.along) * d < 5000).map(s => ({ s, dist: (s.along - best.along) * d })) : [];
+  // gradient changes in the next 3 km
+  if (dir) {
+    let prev = gNow ? gradeText(gNow, d).arrow + gradeText(gNow, d).text : "";
+    const gs = (bt.grades || []).map(g => ({ g, x: ((d > 0 ? g.a0 : g.a1) - best.along) * d })).filter(o => o.x > 3 && o.x < 3000).sort((a, b) => a.x - b.x);
+    for (const { g, x } of gs) { const gt = gradeText(g, d), key = gt.arrow + gt.text; if (key !== prev) feats.push({ s: { kind: "grade", gt }, dist: x }); prev = key; }
+  }
   if (dir) {
     let cur = bt, cd = d, pos = best.along, acc = 0;
     for (let hop = 0; hop < 2 && acc < 20000; hop++) {
@@ -930,8 +965,8 @@ function update(ll, kmh) {
   const items = ahead.slice(1, 5).map(a => ({ ...a, sig: true })).concat(feats.map(a => ({ ...a, sig: false })))
     .sort((a, b) => a.dist - b.dist).slice(0, 5);
   $("list").innerHTML = items.length ? items.map(({ s, sig, dist }) => {
-    const si = sig ? sigInfo(s) : null, col = sig ? si.col : (COL[s.kind] || COL.other);
-    const nm = sig ? s.name : (TYPE[s.kind] || s.name);
+    const si = sig ? sigInfo(s) : null, col = sig ? si.col : s.kind === "grade" ? s.gt.col : (COL[s.kind] || COL.other);
+    const nm = sig ? s.name : s.kind === "grade" ? `<span style="color:${s.gt.col}">${s.gt.arrow}</span> Grade ${s.gt.text}` : (TYPE[s.kind] || s.name);
     const dot = sig && s.approach ? `border:3px solid ${col};background:transparent` : `background:${col}`;
     return `<div class="row"><span class="dot" style="${dot}"></span><span class="nm">${nm}${sig ? `<span class="ty" style="color:${col}">${si.tag}</span>` : ""}</span>
       <span class="t num">${eta(dist)}</span><span class="ds num">${fmtD(dist)}</span></div>`;

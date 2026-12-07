@@ -5,17 +5,19 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <stdio.h>
 
 namespace rail {
 
 #pragma pack(push, 1)
-struct Header { char magic[4]; int32_t version, nT, nP, nS, nK, nF; float lat0, lon0; };
+struct Header { char magic[4]; int32_t version, nT, nP, nS, nK, nF; float lat0, lon0; int32_t nG; };
 struct Track  { int32_t p0, pn; float len; int32_t lE; float lEAlong; int32_t lEDir; int32_t lS; float lSAlong; int32_t lSDir;
-                int32_t s0, sn, k0, kn, f0, fn, spare; };
+                int32_t s0, sn, k0, kn, f0, fn, g0; };
 struct Pt     { float dlat, dlon, cum; };
 struct Sig    { char name[8]; float along; int32_t facing, dirc, role, flags, pair; float dlat, dlon; };
 struct Peg    { float along, km; };
 struct Feat   { float along; int32_t kind; };
+struct Grade  { int32_t t; float a0, a1; int32_t n, rise; };   // n: 1 in n, 0 = no figure, -1 = level
 #pragma pack(pop)
 
 enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE };
@@ -27,7 +29,14 @@ static const char* featText(int k) {
   switch (k) { case 1: return "Station prot. magnet"; case 2: return "Neutral section"; case 3: return "Protected LX"; default: return "Marker"; }
 }
 
-struct Item { const Sig* s = nullptr; const Feat* f = nullptr; float dist = 0; };
+struct Item { const Sig* s = nullptr; const Feat* f = nullptr; float dist = 0; const Grade* g = nullptr; int gs = 0; };
+// gradient as seen going your way: sign +1 rising, -1 falling, 0 level/unknown
+static int gradeSign(const Grade* g, int dir) { return g->n == -1 ? 0 : g->rise * dir; }
+static void gradeText(const Grade* g, int sign, char* out, int len) {
+  if (g->n == -1 || (!sign && g->n <= 0)) { snprintf(out, len, "Level"); return; }
+  if (g->n > 0) snprintf(out, len, "1 in %d %s", (int)g->n, sign > 0 ? "rising" : sign < 0 ? "falling" : "");
+  else snprintf(out, len, "%s", sign > 0 ? "Rising" : "Falling");
+}
 
 struct View {
   bool fix = false, onTrack = false;
@@ -39,6 +48,7 @@ struct View {
   const Sig* passed = nullptr; float passedDist = 0;
   const Sig* pairA = nullptr; const Sig* pairB = nullptr; const Sig* pick = nullptr; bool pickManual = false;
   float speed = 0;            // m/s
+  const Grade* grade = nullptr; int gradeSign = 0;
 };
 
 class Engine {
@@ -49,15 +59,16 @@ class Engine {
     ok = false;
     if (size < sizeof(Header)) return false;
     h = (const Header*)data;
-    if (memcmp(h->magic, "RSG1", 4) != 0 || h->version != 1) return false;
-    size_t need = sizeof(Header) + h->nT * sizeof(Track) + h->nP * sizeof(Pt) + h->nS * sizeof(Sig) + h->nK * sizeof(Peg) + h->nF * sizeof(Feat);
+    if (memcmp(h->magic, "RSG1", 4) != 0 || h->version != 2) return false;
+    size_t need = sizeof(Header) + h->nT * sizeof(Track) + h->nP * sizeof(Pt) + h->nS * sizeof(Sig) + h->nK * sizeof(Peg) + h->nF * sizeof(Feat) + h->nG * sizeof(Grade);
     if (need != size) return false;
     const uint8_t* p = data + sizeof(Header);
     T = (const Track*)p; p += h->nT * sizeof(Track);
     P = (const Pt*)p;    p += h->nP * sizeof(Pt);
     S = (const Sig*)p;   p += h->nS * sizeof(Sig);
     K = (const Peg*)p;   p += h->nK * sizeof(Peg);
-    F = (const Feat*)p;
+    F = (const Feat*)p;  p += h->nF * sizeof(Feat);
+    G = (const Grade*)p;
     curT = -1; lastAlong = 0; dir = 0; odo = 0; manualRole = 0; manualSig = nullptr;
     ok = true; return true;
   }
@@ -94,6 +105,7 @@ class Engine {
     }
     v.t = bt; v.along = ba; v.dir = dir;
     kmAt(T[bt], ba, v);
+    const Grade* gNow = gradeAt(bt, ba);
     if (manualRole || manualSig) { if (odo - manualOdo > 5000) { manualRole = 0; manualSig = nullptr; } }
     if (!dir) return;
 
@@ -143,6 +155,23 @@ class Engine {
       for (int i = 0; i < n.fn; i++) { const Feat* f = &F[n.f0 + i]; const float x = (f->along - na0) * nd; if (x > 0 && acc + x < 5000) addItem(feats, nf, 12, nullptr, f, acc + x); }
       cur = nt; cd = nd; pos = na0;
     }
+    // gradient: now, and changes in the next 3 km of this section
+    if (gNow) { v.grade = gNow; v.gradeSign = gradeSign(gNow, dir); }
+    {
+      const Grade* prev = gNow;
+      for (int k = 0; k < 64; k++) {
+        const Grade* best = nullptr; float bx = 3000;
+        for (int i = T[bt].g0; i < h->nG && G[i].t == bt; i++) {
+          const float x = ((dir > 0 ? G[i].a0 : G[i].a1) - ba) * dir;
+          const float px = prev && prev != gNow ? ((dir > 0 ? prev->a0 : prev->a1) - ba) * dir : 3;
+          if (x > px && x < bx) { bx = x; best = &G[i]; }
+        }
+        if (!best) break;
+        const bool same = prev && prev->n == best->n && gradeSign(prev, dir) == gradeSign(best, dir);
+        if (!same) { addItem(feats, nf, 12, nullptr, nullptr, bx, best, gradeSign(best, dir)); break; }   // small screen: just the next change
+        prev = best;
+      }
+    }
     sortItems(ahead, na); sortItems(feats, nf);
     if (na) v.next = ahead[0];
     // list: next few signals + nearby features, nearest first
@@ -176,7 +205,7 @@ class Engine {
   int curDir() const { return dir; }
 
  private:
-  const Header* h = nullptr; const Track* T = nullptr; const Pt* P = nullptr; const Sig* S = nullptr; const Peg* K = nullptr; const Feat* F = nullptr;
+  const Header* h = nullptr; const Track* T = nullptr; const Pt* P = nullptr; const Sig* S = nullptr; const Peg* K = nullptr; const Feat* F = nullptr; const Grade* G = nullptr;
   bool ok = false;
   int curT = -1, dir = 0; float lastAlong = 0, odo = 0;
   int manualRole = 0; const Sig* manualSig = nullptr; float manualOdo = 0;
@@ -233,10 +262,16 @@ class Engine {
     v.km = ks[nn].km + slope * (along - ks[nn].along) / 1000.0f; v.kmApprox = nd > 1500; v.kmSlope = slope;
   }
 
-  static void addItem(Item* arr, int& n, int cap, const Sig* s, const Feat* f, float d) {
-    if (n < cap) { arr[n].s = s; arr[n].f = f; arr[n].dist = d; n++; return; }
+  static void addItem(Item* arr, int& n, int cap, const Sig* s, const Feat* f, float d, const Grade* g = nullptr, int gs = 0) {
+    Item it; it.s = s; it.f = f; it.dist = d; it.g = g; it.gs = gs;
+    if (n < cap) { arr[n++] = it; return; }
     int w = 0; for (int i = 1; i < n; i++) if (arr[i].dist > arr[w].dist) w = i;   // keep the nearest
-    if (d < arr[w].dist) { arr[w].s = s; arr[w].f = f; arr[w].dist = d; }
+    if (d < arr[w].dist) arr[w] = it;
+  }
+  const Grade* gradeAt(int t, float along) const {
+    if (!h->nG) return nullptr;
+    for (int i = T[t].g0; i < h->nG && G[i].t == t; i++) if (G[i].a0 <= along && along <= G[i].a1) return &G[i];
+    return nullptr;
   }
   static void sortItems(Item* a, int n) {
     for (int i = 1; i < n; i++) { Item x = a[i]; int j = i - 1; while (j >= 0 && a[j].dist > x.dist) { a[j + 1] = a[j]; j--; } a[j + 1] = x; }

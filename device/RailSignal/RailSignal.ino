@@ -211,6 +211,14 @@ static void drawHeader() {
   int x = 8;
   if (view.travel && view.onTrack && view.dir) { dirArrow(x, 51, view.travel, lc); x += 20; }
   spr.setTextColor(lc); spr.drawString(line, x, 50);
+  // gradient you're on, right-hand side
+  if (eng.loaded() && gps.valid && view.onTrack && view.dir && view.grade) {
+    char gb[24]; rail::gradeText(view.grade, view.gradeSign, gb, sizeof gb);
+    const uint16_t gcol = view.gradeSign > 0 ? C(255, 159, 10) : view.gradeSign < 0 ? C(48, 209, 88) : COL_DIM;
+    spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(gcol);
+    spr.drawString(String(view.gradeSign > 0 ? "^ " : view.gradeSign < 0 ? "v " : "- ") + gb, W - 6, 50);
+    spr.setTextDatum(textdatum_t::top_left);
+  }
 }
 
 static void drawMain() {
@@ -251,9 +259,10 @@ static void drawMain() {
   } else {
     for (int i = 0; i < 2 && i < view.nList; i++) {
       const rail::Item& it = view.list[i]; int y = 137 + i * 16;
-      uint16_t c = it.s ? sigCol(it.s) : it.f->kind == 1 ? COL_SP : it.f->kind == 2 ? COL_N : it.f->kind == 3 ? COL_LX : COL_DIM;
+      uint16_t c = it.g ? (it.gs > 0 ? C(255, 159, 10) : it.gs < 0 ? C(48, 209, 88) : COL_DIM) : it.s ? sigCol(it.s) : it.f->kind == 1 ? COL_SP : it.f->kind == 2 ? COL_N : it.f->kind == 3 ? COL_LX : COL_DIM;
       spr.fillCircle(11, y + 7, 4, c);
-      spr.setTextColor(COL_INK); spr.drawString(it.s ? String(it.s->name) : String(rail::featText(it.f->kind)), 22, y);
+      spr.setTextColor(COL_INK); char gb[24] = ""; if (it.g) { strcpy(gb, "Grade "); rail::gradeText(it.g, it.gs, gb + 6, 18); }
+      spr.drawString(it.g ? String(gb) : it.s ? String(it.s->name) : String(rail::featText(it.f->kind)), 22, y);
       if (it.s) { spr.setTextColor(c); spr.drawString(sigTag(it.s), 82, y); }
       spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK); spr.drawString(fmtD(it.dist), W - 6, y);
       spr.setTextColor(COL_DIM); spr.drawString(fmtT(it.dist), W - 80, y); spr.setTextDatum(textdatum_t::top_left);

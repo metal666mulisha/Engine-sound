@@ -19,13 +19,14 @@ static void pointAt(int t, float along, double& lat, double& lon) {
   const Pt* A = E.pt(T->p0 + i); const Pt* B = E.pt(T->p0 + i + 1); float s = B->cum - A->cum, u = s > 0 ? (along - A->cum) / s : 0;
   lat = E.header()->lat0 + A->dlat + u * (B->dlat - A->dlat); lon = E.header()->lon0 + A->dlon + u * (B->dlon - A->dlon);
 }
-static const char* nm(const Item& it) { static char b[64]; if (it.s) snprintf(b, 64, "%s(%s%s%s)", it.s->name, it.s->dirc==1?"U":it.s->dirc==2?"D":"?", it.s->role?" ":"", roleText(it.s->role)); else if (it.f) snprintf(b, 64, "%s", featText(it.f->kind)); else return "-"; return b; }
+static const char* nm(const Item& it) { static char b[64]; if (it.s) snprintf(b, 64, "%s(%s%s%s)", it.s->name, it.s->dirc==1?"U":it.s->dirc==2?"D":"?", it.s->role?" ":"", roleText(it.s->role)); else if (it.g) { char g[24]; gradeText(it.g, it.gs, g, 24); snprintf(b, 64, "Grade %s", g); } else if (it.f) snprintf(b, 64, "%s", featText(it.f->kind)); else return "-"; return b; }
 static void drive(const char* from, const char* to, float off, const char* label, int tapRoad = 0) {
   int t = findTrackWith(from, to); if (t < 0) { printf("%s: no track\n", label); return; }
   float a = alongOf(t, from), b = alongOf(t, to), s = b > a ? 1 : -1; View v;
   for (int k = 0; k < 3; k++) { double la, lo; pointAt(t, a + s * (off + k * 40), la, lo); E.update(la, lo, 16, 0, false, v); }
   for (int k = 0; k < tapRoad; k++) { E.cycleRoad(v); double la, lo; pointAt(t, a + s * (off + 120), la, lo); E.update(la, lo, 16, 0, false, v); }
-  printf("%-22s km %s%.3f %c | next %s %.0f m | ", label, v.kmApprox ? "~" : "", v.km, v.travel ? v.travel : '?', nm(v.next), v.next.dist);
+  char gb[24] = "-"; if (v.grade) gradeText(v.grade, v.gradeSign, gb, 24);
+  printf("%-22s km %s%.3f %c [%s] | next %s %.0f m | ", label, v.kmApprox ? "~" : "", v.km, v.travel ? v.travel : '?', gb, nm(v.next), v.next.dist);
   for (int i = 0; i < v.nList; i++) printf("%s %.0f, ", nm(v.list[i]), v.list[i].dist);
   if (v.pairA) printf("| ROAD %s/%s pick=%s%s", v.pairA->name, v.pairB->name, v.pick ? v.pick->name : "-", v.pickManual ? "(tap)" : "");
   if (v.passed) printf("| passed %s", v.passed->name);
@@ -34,13 +35,15 @@ static void drive(const char* from, const char* to, float off, const char* label
 int main(int argc, char** argv) {
   FILE* f = fopen(argv[1], "rb"); fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); buf.resize(n); fread(buf.data(), 1, n, f); fclose(f);
   if (!E.load(buf.data(), n)) { printf("LOAD FAILED\n"); return 1; }
-  const Header* h = E.header(); printf("loaded: %d sections, %d pts, %d signals, %d pegs, %d features\n", h->nT, h->nP, h->nS, h->nK, h->nF);
+  const Header* h = E.header(); printf("loaded: %d sections, %d pts, %d signals, %d pegs, %d features, %d grades\n", h->nT, h->nP, h->nS, h->nK, h->nF, h->nG);
   drive("Mn14p", "Mn25", 2000, "192.4 heading Up");
   drive("Wt27p", "Mn14p", -1200, "177 heading Up");
   drive("Ma13", "Ma18", 900, "Mallawa Up line");
   drive("Bl18", "Cd16p", 400, "Broadlea Up");
   drive("Bl18", "Cd16p", 400, "  + tap road x1", 1);
   drive("Oj14", "Wr14", 300, "Kingston Up");
+  drive("Oj14", "Wr14", 1100, "Kingston Up 28.6");
+  drive("Wr14", "Oj14", -200, "Winchester Down 31");
   drive("Re14", "Re15", 1500, "Riverside Up");
   drive("Ng13", "Ng16", 300, "N Goonyella -> Ec");
   drive("Sc14", "Sc16", 100, "Suttor Ck Down");
