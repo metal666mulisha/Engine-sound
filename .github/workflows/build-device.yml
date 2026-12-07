@@ -21,10 +21,11 @@ jobs:
           arduino-cli lib install LovyanGFX
       - name: Compile
         run: |
-          arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=default" \
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB" \
             --export-binaries --output-dir out device/RailSignal
           ls -la out
-          cp out/RailSignal.ino.merged.bin RailSignal-flash-at-0x0.bin
+          # drop the blank (0xFF) tail so it flashes in seconds, not minutes
+          python3 -c "d=open('out/RailSignal.ino.merged.bin','rb').read(); d=d.rstrip(b'\\xff'); d+=b'\\xff'*(-len(d)%4096); open('RailSignal-flash-at-0x0.bin','wb').write(d); print(len(d),'bytes')"
       - uses: actions/upload-artifact@v4
         with:
           name: RailSignal-firmware

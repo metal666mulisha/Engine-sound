@@ -348,7 +348,7 @@ void setup() {
   prefs.begin("rail", false);
   brightIdx = prefs.getInt("bright", 2); page = prefs.getInt("page", 0) % PAGES; eng.allSigs = prefs.getBool("all", false);
   lcd.setBrightness(BRIGHT[brightIdx]);
-  if (!LittleFS.begin(true)) toast("Storage error");
+  if (!LittleFS.begin(true, "/littlefs", 10, "ffat")) toast("Storage error");
   if (!loadRail()) toast(LittleFS.exists("/rail.bin") ? "Network file unreadable" : "No network loaded", 3000);
   Serial1.begin(BAUDS[0], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX); baudSince = millis();
 }
