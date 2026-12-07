@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rail Signal</title>
+<style>
+body{margin:0;background:#0b0e12;color:#f2f2f7;font:17px/1.45 system-ui,Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:24px 18px}
+h1{font-size:26px;margin:0 0 4px}p{color:#aeb4bd;margin:6px 0 18px}
+label.pick{display:block;padding:22px;border:2px dashed #3d8bff;border-radius:16px;text-align:center;font-weight:700;font-size:19px;color:#3d8bff}
+input{display:none}#st{margin-top:18px;padding:14px;border-radius:12px;background:#161b22;min-height:24px;white-space:pre-wrap}
+.ok{color:#30d158}.bad{color:#ff453a}small{color:#8e8e93}
+</style></head><body><main>
+<h1>Rail Signal</h1>
+<p id="info">Loading…</p>
+<label class="pick" for="f">Choose network.geojson</label>
+<input id="f" type="file" accept=".geojson,.json,application/json,*/*">
+<div id="st"><small>Pick the same network.geojson you load into the Rail Map app. It's converted on your phone and saved on the device.</small></div>
+</main>
+<script>
+/*CONVERT_JS*/
+const st = document.getElementById("st");
+fetch("/info").then(r => r.json()).then(j => { document.getElementById("info").textContent = "Device now has: " + j.data + " · firmware " + j.fw; }).catch(() => {});
+document.getElementById("f").addEventListener("change", async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    st.textContent = "Reading " + file.name + "…";
+    const gj = JSON.parse(await file.text());
+    st.textContent = "Converting…";
+    await new Promise(r => setTimeout(r, 30));
+    const { buf, stats } = convert(gj);
+    st.textContent = stats + "\nSending " + (buf.byteLength / 1024).toFixed(0) + " KB to the device…";
+    const fd = new FormData(); fd.append("file", new Blob([buf]), "rail.bin");
+    const r = await fetch("/upload", { method: "POST", body: fd });
+    const t = await r.text();
+    if (!r.ok) throw new Error(t || ("device said " + r.status));
+    st.innerHTML = '<b class="ok">Saved ✓</b>\n' + stats + "\n" + t;
+  } catch (err) { st.innerHTML = '<b class="bad">Didn\'t work:</b> ' + (err.message || err); }
+});
+</script></body></html>

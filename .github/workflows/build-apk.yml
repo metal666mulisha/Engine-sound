@@ -2,6 +2,7 @@ name: Build Rail Map APK
 
 on:
   push:
+    paths-ignore: ["device/**", ".github/workflows/build-device.yml"]
   workflow_dispatch:
 
 jobs:

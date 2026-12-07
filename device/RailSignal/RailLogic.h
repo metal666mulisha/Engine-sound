@@ -1,0 +1,246 @@
+// Rail Signal - track logic (plain C++, no Arduino calls, so it can be tested on a PC too)
+// Mirrors the Rail Map phone app: km between pegs, signals facing you, Up/Down, road pairs,
+// carrying on into the next line section.
+#pragma once
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+namespace rail {
+
+#pragma pack(push, 1)
+struct Header { char magic[4]; int32_t version, nT, nP, nS, nK, nF; float lat0, lon0; };
+struct Track  { int32_t p0, pn; float len; int32_t lE; float lEAlong; int32_t lEDir; int32_t lS; float lSAlong; int32_t lSDir;
+                int32_t s0, sn, k0, kn, f0, fn, spare; };
+struct Pt     { float dlat, dlon, cum; };
+struct Sig    { char name[8]; float along; int32_t facing, dirc, role, flags, pair; float dlat, dlon; };
+struct Peg    { float along, km; };
+struct Feat   { float along; int32_t kind; };
+#pragma pack(pop)
+
+enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE };
+static const char* roleText(int r) {
+  switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
+               case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; default: return ""; }
+}
+static const char* featText(int k) {
+  switch (k) { case 1: return "Station prot. magnet"; case 2: return "Neutral section"; case 3: return "Protected LX"; default: return "Marker"; }
+}
+
+struct Item { const Sig* s = nullptr; const Feat* f = nullptr; float dist = 0; };
+
+struct View {
+  bool fix = false, onTrack = false;
+  float offBy = 0;            // metres to nearest line when off track
+  int t = -1; float along = 0; int dir = 0;   // dir: +1/-1 along the section, 0 = not known yet
+  bool kmOk = false, kmApprox = false; float km = 0; int kmSlope = 0;
+  char travel = 0;            // 'U' / 'D' / 0
+  Item next; Item list[5]; int nList = 0;
+  const Sig* passed = nullptr; float passedDist = 0;
+  const Sig* pairA = nullptr; const Sig* pairB = nullptr; const Sig* pick = nullptr; bool pickManual = false;
+  float speed = 0;            // m/s
+};
+
+class Engine {
+ public:
+  bool allSigs = false;
+
+  bool load(const uint8_t* data, size_t size) {
+    ok = false;
+    if (size < sizeof(Header)) return false;
+    h = (const Header*)data;
+    if (memcmp(h->magic, "RSG1", 4) != 0 || h->version != 1) return false;
+    size_t need = sizeof(Header) + h->nT * sizeof(Track) + h->nP * sizeof(Pt) + h->nS * sizeof(Sig) + h->nK * sizeof(Peg) + h->nF * sizeof(Feat);
+    if (need != size) return false;
+    const uint8_t* p = data + sizeof(Header);
+    T = (const Track*)p; p += h->nT * sizeof(Track);
+    P = (const Pt*)p;    p += h->nP * sizeof(Pt);
+    S = (const Sig*)p;   p += h->nS * sizeof(Sig);
+    K = (const Peg*)p;   p += h->nK * sizeof(Peg);
+    F = (const Feat*)p;
+    curT = -1; lastAlong = 0; dir = 0; odo = 0; manualRole = 0; manualSig = nullptr;
+    ok = true; return true;
+  }
+  bool loaded() const { return ok; }
+  const Header* header() const { return h; }
+  const Track* track(int i) const { return &T[i]; }
+  const Pt* pt(int i) const { return &P[i]; }
+  const Sig* sig(int i) const { return &S[i]; }
+
+  // one GPS fix -> everything on screen
+  void update(double lat, double lon, float speedMs, float courseDeg, bool courseOk, View& v) {
+    v = View(); v.fix = true; v.speed = speedMs;
+    if (!ok) return;
+    const float dlat = (float)(lat - h->lat0), dlon = (float)(lon - h->lon0);
+    const float mx = 111320.0f * cosf((float)lat * (float)M_PI / 180.0f), my = 110540.0f;
+    // nearest line section (stick with the current one unless another is clearly closer)
+    int bt = -1; float bd = 1e18f, ba = 0; int bseg = 0;
+    for (int ti = 0; ti < h->nT; ti++) {
+      float d, a; int seg; project(ti, dlat, dlon, mx, my, d, a, seg);
+      const float score = d - (ti == curT ? 15.0f : 0.0f);
+      if (score < bd) { bd = score; bt = ti; ba = a; bseg = seg; }
+    }
+    float realD = bd + (bt == curT ? 15.0f : 0.0f);
+    if (bt < 0 || realD > 400) { v.onTrack = false; v.offBy = realD; curT = -1; dir = 0; return; }
+    v.onTrack = true;
+    if (bt != curT) { curT = bt; lastAlong = ba; dir = 0; }
+    const float moved = ba - lastAlong;
+    if (fabsf(moved) > 4) { dir = moved > 0 ? 1 : -1; odo += fabsf(moved); lastAlong = ba; }
+    if (!dir && courseOk && speedMs > 1.5f) {            // not moved far enough yet: use GPS heading
+      const Pt& a = P[T[bt].p0 + bseg]; const Pt& b = P[T[bt].p0 + bseg + 1];
+      float brg = atan2f((b.dlon - a.dlon) * mx, (b.dlat - a.dlat) * my) * 180.0f / (float)M_PI;
+      float diff = fmodf(fabsf(courseDeg - brg) + 360.0f, 360.0f); if (diff > 180) diff = 360 - diff;
+      if (diff < 70) dir = 1; else if (diff > 110) dir = -1;
+    }
+    v.t = bt; v.along = ba; v.dir = dir;
+    kmAt(T[bt], ba, v);
+    if (manualRole || manualSig) { if (odo - manualOdo > 5000) { manualRole = 0; manualSig = nullptr; } }
+    if (!dir) return;
+
+    const Track& t = T[bt];
+    // road pairs near you: decide which of each pair to hide
+    hiddenN = 0;
+    char travel = travelLabel(t, ba);
+    bool firstPair = true;
+    for (int i = 0; i < t.sn; i++) {
+      const Sig* a = &S[t.s0 + i]; if (a->pair < 0) continue;
+      const Sig* b = &S[a->pair]; if (b < a) continue;
+      const float x = (a->along - ba) * dir;
+      if (x < -4000 || x > 2500 || !visible(a) || !visible(b)) continue;
+      const Sig* pick = nullptr; bool manual = false;
+      if (manualRole && a->role != b->role) { pick = a->role == manualRole ? a : b->role == manualRole ? b : nullptr; manual = pick; }
+      if (!pick && manualSig && (manualSig == a || manualSig == b)) { pick = manualSig; manual = true; }
+      if (!pick && travel && a->role != b->role) {
+        const int want = travel == 'U' ? R_UPLINE : R_DOWNLINE;
+        pick = a->role == want ? a : b->role == want ? b : nullptr;
+      }
+      if (pick && hiddenN < 16) hidden[hiddenN++] = pick == a ? b : a;
+      if (x > 3 && firstPair) { firstPair = false; v.pairA = a; v.pairB = b; v.pick = pick; v.pickManual = manual; }
+    }
+    // signals ahead: this section, then on into the section that carries on (up to 2 more, 20 km)
+    Item ahead[24]; int na = 0; Item feats[12]; int nf = 0;
+    for (int i = 0; i < t.sn; i++) {
+      const Sig* s = &S[t.s0 + i]; const float x = (s->along - ba) * dir;
+      if (x > 3 && visible(s) && !isHidden(s)) addItem(ahead, na, 24, s, nullptr, x);
+    }
+    for (int i = 0; i < t.fn; i++) {
+      const Feat* f = &F[t.f0 + i]; const float x = (f->along - ba) * dir;
+      if (x > 3 && x < 5000) addItem(feats, nf, 12, nullptr, f, x);
+    }
+    int cur = bt, cd = dir; float pos = ba, acc = 0;
+    for (int hop = 0; hop < 2 && acc < 20000; hop++) {
+      const Track& c = T[cur];
+      acc += fabsf((cd > 0 ? c.len : 0) - pos);
+      const int nt = cd > 0 ? c.lE : c.lS; if (nt < 0 || nt == bt) break;
+      const float na0 = cd > 0 ? c.lEAlong : c.lSAlong; const int nd = cd > 0 ? c.lEDir : c.lSDir;
+      const Track& n = T[nt];
+      for (int i = 0; i < n.sn; i++) {
+        const Sig* s = &S[n.s0 + i]; const float x = (s->along - na0) * nd;
+        if (x <= 0 || !(allSigs || s->facing == 0 || s->facing == nd)) continue;
+        bool dup = false; for (int k = 0; k < na; k++) if (ahead[k].s && !strcmp(ahead[k].s->name, s->name) && fabsf(ahead[k].dist - (acc + x)) < 300) dup = true;
+        if (!dup) addItem(ahead, na, 24, s, nullptr, acc + x);
+      }
+      for (int i = 0; i < n.fn; i++) { const Feat* f = &F[n.f0 + i]; const float x = (f->along - na0) * nd; if (x > 0 && acc + x < 5000) addItem(feats, nf, 12, nullptr, f, acc + x); }
+      cur = nt; cd = nd; pos = na0;
+    }
+    sortItems(ahead, na); sortItems(feats, nf);
+    if (na) v.next = ahead[0];
+    // list: next few signals + nearby features, nearest first
+    Item mix[36]; int nm = 0;
+    for (int i = 1; i < na && nm < 36; i++) mix[nm++] = ahead[i];
+    for (int i = 0; i < nf && nm < 36; i++) mix[nm++] = feats[i];
+    sortItems(mix, nm);
+    for (int i = 0; i < nm && i < 5; i++) v.list[v.nList++] = mix[i];
+    // last one passed
+    float bestB = 1e9f;
+    for (int i = 0; i < t.sn; i++) {
+      const Sig* s = &S[t.s0 + i]; const float x = (s->along - ba) * dir;
+      if (x <= 3 && visible(s) && !isHidden(s) && -x < bestB) { bestB = -x; v.passed = s; v.passedDist = -x; }
+    }
+    v.travel = travel;
+  }
+
+  // left button: auto -> first of pair -> second of pair -> auto
+  void cycleRoad(const View& v) {
+    if (!v.pairA) return;
+    const Sig* a = v.pairA; const Sig* b = v.pairB;
+    const Sig* now = v.pickManual ? v.pick : nullptr;
+    const Sig* nextPick = !now ? a : now == a ? b : nullptr;
+    manualRole = 0; manualSig = nullptr;
+    if (nextPick) { if (a->role != b->role && nextPick->role) manualRole = nextPick->role; else manualSig = nextPick; manualOdo = odo; }
+  }
+
+  // for the track drawing: which signals to show
+  bool visibleOn(const Sig* s, int dT) const { return allSigs || s->facing == 0 || s->facing == dT; }
+  bool hiddenByRoad(const Sig* s) const { return isHidden(s); }
+  int curDir() const { return dir; }
+
+ private:
+  const Header* h = nullptr; const Track* T = nullptr; const Pt* P = nullptr; const Sig* S = nullptr; const Peg* K = nullptr; const Feat* F = nullptr;
+  bool ok = false;
+  int curT = -1, dir = 0; float lastAlong = 0, odo = 0;
+  int manualRole = 0; const Sig* manualSig = nullptr; float manualOdo = 0;
+  const Sig* hidden[16]; int hiddenN = 0;
+
+  bool visible(const Sig* s) const { return allSigs || s->facing == 0 || s->facing == dir; }
+  bool isHidden(const Sig* s) const { for (int i = 0; i < hiddenN; i++) if (hidden[i] == s) return true; return false; }
+
+  void project(int ti, float dlat, float dlon, float mx, float my, float& bestD, float& bestA, int& seg) const {
+    const Track& t = T[ti]; bestD = 1e18f; bestA = 0; seg = 0;
+    const float px = dlon * mx, py = dlat * my;
+    for (int i = 0; i < t.pn - 1; i++) {
+      const Pt& A = P[t.p0 + i]; const Pt& B = P[t.p0 + i + 1];
+      const float ax = A.dlon * mx, ay = A.dlat * my, dx = B.dlon * mx - ax, dy = B.dlat * my - ay;
+      const float L2 = dx * dx + dy * dy;
+      float u = L2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; u = u < 0 ? 0 : u > 1 ? 1 : u;
+      const float ex = px - ax - u * dx, ey = py - ay - u * dy, d = sqrtf(ex * ex + ey * ey);
+      if (d < bestD) { bestD = d; bestA = A.cum + u * (B.cum - A.cum); seg = i; }
+    }
+  }
+
+  // Up/Down for the way you're going: the nearest signal facing you says which
+  char travelLabel(const Track& t, float ba) const {
+    float best = 1e9f; char lab = 0;
+    for (int i = 0; i < t.sn; i++) {
+      const Sig* s = &S[t.s0 + i]; if (!s->dirc || s->facing != dir) continue;
+      const float d = fabsf(s->along - ba) + ((s->along - ba) * dir < 0 ? 300.0f : 0.0f);  // prefer ones ahead
+      if (d < best) { best = d; lab = s->dirc == 1 ? 'U' : 'D'; }
+    }
+    return lab;
+  }
+
+  void kmAt(const Track& t, float along, View& v) const {
+    if (!t.kn) return;
+    const Peg* ks = &K[t.k0]; const int n = t.kn;
+    int i = 0; while (i < n && ks[i].along <= along) i++;
+    if (i > 0 && i < n) {
+      const Peg& a = ks[i - 1]; const Peg& b = ks[i];
+      const float dk = b.km - a.km, da = b.along - a.along, per = da / fabsf(dk);
+      if (dk != 0 && fabsf(dk) <= 3 && per > 500 && per < 1600) {
+        v.kmOk = true; v.km = a.km + dk * (along - a.along) / da; v.kmApprox = false; v.kmSlope = dk > 0 ? 1 : -1; return;
+      }
+    }
+    int nn = 0; float nd = 1e18f;
+    for (int j = 0; j < n; j++) { const float d = fabsf(ks[j].along - along); if (d < nd) { nd = d; nn = j; } }
+    int slope = 0;
+    for (int j : { nn, nn - 1 }) {
+      if (j < 0 || j + 1 >= n) continue;
+      const Peg& p = ks[j]; const Peg& q = ks[j + 1];
+      if (p.km != q.km && fabsf(q.km - p.km) <= 3) { slope = q.km > p.km ? 1 : -1; break; }
+    }
+    v.kmOk = true;
+    if (!slope) { v.km = ks[nn].km; v.kmApprox = true; v.kmSlope = 0; return; }
+    v.km = ks[nn].km + slope * (along - ks[nn].along) / 1000.0f; v.kmApprox = nd > 1500; v.kmSlope = slope;
+  }
+
+  static void addItem(Item* arr, int& n, int cap, const Sig* s, const Feat* f, float d) {
+    if (n < cap) { arr[n].s = s; arr[n].f = f; arr[n].dist = d; n++; return; }
+    int w = 0; for (int i = 1; i < n; i++) if (arr[i].dist > arr[w].dist) w = i;   // keep the nearest
+    if (d < arr[w].dist) { arr[w].s = s; arr[w].f = f; arr[w].dist = d; }
+  }
+  static void sortItems(Item* a, int n) {
+    for (int i = 1; i < n; i++) { Item x = a[i]; int j = i - 1; while (j >= 0 && a[j].dist > x.dist) { a[j + 1] = a[j]; j--; } a[j + 1] = x; }
+  }
+};
+
+}  // namespace rail

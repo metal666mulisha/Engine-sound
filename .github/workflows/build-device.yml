@@ -1,0 +1,31 @@
+name: Build Rail Signal firmware (T-Display-S3)
+
+on:
+  push:
+    paths: ["device/**", ".github/workflows/build-device.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the track logic on the PC first
+        run: |
+          g++ -O2 -std=c++17 -o device/test/sim device/test/sim.cpp
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core and LovyanGFX
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.0.7 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli lib install LovyanGFX
+      - name: Compile
+        run: |
+          arduino-cli compile --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=default" \
+            --export-binaries --output-dir out device/RailSignal
+          ls -la out
+          cp out/RailSignal.ino.merged.bin RailSignal-flash-at-0x0.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RailSignal-firmware
+          path: RailSignal-flash-at-0x0.bin
