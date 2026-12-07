@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.3";
+const VERSION = "2.4";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -469,6 +469,8 @@ for (const [id, i] of [["roadA", 0], ["roadB", 1]]) $(id).addEventListener("clic
 // At crossing loops: Up 14 home, 16 main line, 18 loop;  Down 27 home, 25 main line, 23 loop.
 // location codes on the dual-line sections of the route maps (Hay Point to Wotonga, Coppabella to Ingsdon)
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
+// signals the 14/16/18 · 23/25/27 pattern doesn't cover, set from the route maps
+const ROLE_OF = { RE15: "main line", RE17: "loop" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
@@ -478,7 +480,7 @@ function sigInfo(p) {
   // Newlands line (Abbot Point - North Goonyella maps): numbering runs the other way, 13-20 are Down
   if ((FLIP.has(loc) || (loc === "NG" && ((n >= 15 && n <= 20) || n === 27))) && n <= 29) dir = dir === "U" ? "D" : dir === "D" ? "U" : dir;
   // dual-line sections (route maps label an Up line and a Down line): no main/loop, say which line instead
-  const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : DUAL.has(loc) ? "" :
+  const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : ROLE_OF[loc + n] ? ROLE_OF[loc + n] : DUAL.has(loc) ? "" :
     ({ 14: "home", 16: "main line", 18: "loop", 27: "home", 25: "main line", 23: "loop" }[n] || "");
   const col = dir === "U" ? COL.up : dir === "D" ? COL.down : COL.unk;
   const words = [dir === "U" ? "Up" : dir === "D" ? "Down" : "Direction unknown", p.approach ? (role ? "approach to " + role : "approach") : role].filter(Boolean);
