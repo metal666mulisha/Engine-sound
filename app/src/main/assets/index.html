@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.0";
+const VERSION = "2.1";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -409,7 +409,9 @@ function roadUpdate(t, along, ll) {
   if (road.track !== t) { Object.assign(road, { ema: 0, n: 0, run: 0, lastAlong: null, manual: "", track: t, out: 0 }); }
   const moved = road.lastAlong == null ? 0 : Math.abs(along - road.lastAlong); road.lastAlong = along;
   const tr = osm.length ? twoRoads(t, along) : null;
-  if (!tr) { road.out += moved; if (road.out > 300) { road.ema = 0; road.n = 0; road.run = 0; if (road.out > 800) road.manual = ""; } return null; }
+  if (!osm.length) { if (road.manual && Math.abs(along - (road.manualAlong || along)) > 5000) road.manual = ""; return null; }
+  if (road.manual && Math.abs(along - (road.manualAlong || along)) > 5000) road.manual = "";
+  if (!tr) { road.out += moved; if (road.out > 300) { road.ema = 0; road.n = 0; road.run = 0; } return null; }
   road.out = 0;
   const near = osmNear(ll, 30), dl = near.find(x => x.wi === tr.left.wi), dr = near.find(x => x.wi === tr.right.wi);
   if (dl && dr && moved < 400) {
@@ -444,21 +446,21 @@ async function fetchOsm(quiet) {
   } catch (e) { if (!quiet) toast("Couldn't download track detail (" + e.message + "). Try again with signal.", 5000); }
 }
 let roadPick = null; // buttons state for the current pair
-function setRoadUI(pair, st) {
+function setRoadUI(pair) {
   const box = $("road");
-  if (!pair) { box.style.display = "none"; roadPick = null; return; }
+  if (!pair || !pair.btns[0].key || !pair.btns[1].key) { box.style.display = "none"; roadPick = null; return; }
   box.style.display = "flex";
   const [a, b] = pair.btns; roadPick = pair;
-  const lab = q => `${q.name}<small>${(sigInfo(q).role || "road").replace(" line", "")}</small>`;
+  const lab = q => `${q.name}<small>${sigInfo(q).role || "road"}</small>`;
   $("roadA").innerHTML = lab(a.q); $("roadB").innerHTML = lab(b.q);
   for (const [el, x] of [[$("roadA"), a], [$("roadB"), b]]) {
-    el.classList.toggle("on", !!st.side && st.side === x.side);
-    el.classList.toggle("guess", !st.side && st.guess === x.side);
+    el.classList.toggle("on", pair.pick === x.q);
+    el.classList.toggle("guess", !pair.pick && pair.guess === x.q);
   }
 }
 for (const [id, i] of [["roadA", 0], ["roadB", 1]]) $(id).addEventListener("click", () => {
-  if (!roadPick) return; const sd = roadPick.btns[i].side;
-  road.manual = road.manual === sd ? "" : sd; road.manualAt = Date.now();
+  if (!roadPick) return; const k = roadPick.btns[i].key;
+  road.manual = road.manual === k ? "" : k; road.manualAt = Date.now(); road.manualAlong = lastProj ? lastProj.along : 0;
   if (last) update(last.ll, last.kmh);
 });
 
@@ -845,24 +847,31 @@ function update(ll, kmh) {
   // which road: pairs (two signals on one spot) ahead within 2.5 km
   const rs = roadUpdate(bt, best.along, ll);
   let pairUI = null; const hide = new Set();
-  if (rs && dir) {
-    const cand = bt.sig.filter(q => mine(q) && (q.along - best.along) * d > 3 && (q.along - best.along) * d < 2500)
-      .sort((a, b) => Math.abs(a.along - best.along) - Math.abs(b.along - best.along));
+  if (dir) {
+    const ahead = q => (q.along - best.along) * d > 3;
+    const cand = bt.sig.filter(q => mine(q) && (q.along - best.along) * d > -1500 && (q.along - best.along) * d < 2500)
+      .sort((a, b) => (ahead(b) - ahead(a)) || Math.abs(a.along - best.along) - Math.abs(b.along - best.along));
     const used = new Set(), pairs = [];
     for (const q of cand) { if (used.has(q)) continue;
       const mate = cand.filter(p => p !== q && !used.has(p) && hav(p.ll, q.ll) < 6);
       if (mate.length === 1) { pairs.push([q, mate[0]]); used.add(q); used.add(mate[0]); } }
     for (const ps of pairs) {
       const rec = ps.find(q => !q.adjacent) || ps[0], oth = ps.find(q => q !== rec);
-      const rside = pairSide(bt, rec); if (!rside) continue;
-      const oside = rside === "L" ? "R" : "L";
-      if (!pairUI) pairUI = { btns: [{ q: rec, side: rside }, { q: oth, side: oside }] };
-      if (rs.side) hide.add(rs.side === rside ? oth : rec);
+      const roleOf = q => sigInfo(q).role, rr = roleOf(rec), ro = roleOf(oth);
+      const byRole = rr && ro && rr !== ro;
+      const rside = osm.length ? pairSide(bt, rec) : "", oside = rside ? (rside === "L" ? "R" : "L") : "";
+      // what we think you're on: your tap > GPS (when sure) > normal running line for your direction on dual track
+      let pick = null, how = "";
+      if (road.manual) pick = byRole ? (road.manual === rr ? rec : road.manual === ro ? oth : null) : (road.manual === rside ? rec : road.manual === oside ? oth : null), how = "manual";
+      if (!pick && rs && rs.sure && rside) pick = rs.guess === rside ? rec : oth, how = "gps";
+      if (!pick && byRole && travelDir) { const want = travelDir === "U" ? "Up line" : "Down line"; pick = rr === want ? rec : ro === want ? oth : null; how = "dir"; }
+      if (!pairUI && ahead(rec)) pairUI = { byRole, pick, how, btns: [{ q: rec, key: byRole ? rr : rside }, { q: oth, key: byRole ? ro : oside }], guess: rs && rs.guess && rside ? (rs.guess === rside ? rec : oth) : null };
+      if (pick) hide.add(pick === rec ? oth : rec);
     }
   }
-  setRoadUI(pairUI, rs || {});
+  setRoadUI(pairUI);
   const sigAhead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
-  const sigBehind = bt.sig.filter(s => mine(s) && (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
+  const sigBehind = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
   const n0 = sigAhead[0];
   if (n0) {
     const dist = Math.abs(n0.along - best.along), si = sigInfo(n0), c = si.col;
