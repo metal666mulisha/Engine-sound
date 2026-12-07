@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.2";
+const VERSION = "2.3";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -557,6 +557,7 @@ function loadNetwork(gj) {
     t.km = onTrack(t, ["km"]);
     t.feat = onTrack(t, ["speed", "neutral", "crossing", "other"]);
     // which direction (Up/Down) is "forward" along this line: signals you logged facing you vote for it
+    delete t._linkE; delete t._linkS;
     t.facing = t.sig.filter(q => q.route === t.route && !q.flag && !q.adjacent && !q.filled && sigInfo(q).dir);
   }
   window.sigDots = sigDots;
@@ -780,6 +781,29 @@ function onPos(pos) {
 }
 
 let travelDir = "";
+// where a line section runs out, which section carries on (blended recordings are cut where they overlap)
+function linkAt(t, atEnd) {
+  const key = atEnd ? "_linkE" : "_linkS";
+  if (t[key] !== undefined) return t[key];
+  const L = t.cum[t.cum.length - 1], p = atEnd ? t.pts[t.pts.length - 1] : t.pts[0], back = pointAt(t, atEnd ? L - 150 : 150);
+  let best = null;
+  for (const o of tracks) { if (o === t) continue;
+    const pr = project(o, p); if (pr.d > 40 || (best && pr.d >= best.d)) continue;
+    // carry on in whichever direction along o moves away from the section we're leaving
+    const fwdP = pointAt(o, pr.along + 60), bwdP = pointAt(o, pr.along - 60);
+    const dirN = hav(fwdP, back) > hav(bwdP, back) + 5 ? 1 : hav(bwdP, back) > hav(fwdP, back) + 5 ? -1 : 0;
+    if (!dirN) continue;
+    best = { t: o, along: pr.along, dir: dirN, d: pr.d };
+  }
+  return (t[key] = best);
+}
+// is this signal one for the way you're going, on section t moving with sign dT
+function mineOn(s, t, dT) {
+  if (settings.allSigs) return true;
+  if (dT && s.route === t.route && typeof s.flag === "boolean") return (dT > 0) !== s.flag;
+  const sd = sigInfo(s).dir, f = fwdAt(t, s.along), td = !dT || !f ? "" : dT > 0 ? f : f === "U" ? "D" : "U";
+  return !sd || !td || sd === td;
+}
 // Up/Down for moving forward along a line at this spot: the nearest signals you logged facing you decide
 function fwdAt(t, along) {
   const near = (t.facing || []).slice().sort((a, b) => Math.abs(a.along - along) - Math.abs(b.along - along)).slice(0, 3);
@@ -838,7 +862,8 @@ function update(ll, kmh) {
   const v = kmh / 3.6, eta = m => kmh > 3 ? fmtT(m / v) : "";
   // judge each signal by the direction that applies where IT is (Up/Down naming changes at North Goonyella)
   const dirThere = a => { const f = fwdAt(bt, a); return !dir || !f ? "" : dir > 0 ? f : f === "U" ? "D" : "U"; };
-  const mine = s => {
+  const mine = s => mineOn(s, bt, dir);
+  const mineOld = s => {
     if (settings.allSigs) return true;
     // signals from the recording this line came from: you logged which way each one faces ($-suffix / filled = facing back)
     if (dir && s.route === bt.route && typeof s.flag === "boolean") return (dir > 0) !== s.flag;
@@ -870,26 +895,39 @@ function update(ll, kmh) {
     }
   }
   setRoadUI(pairUI);
-  const sigAhead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).sort((a, b) => (a.along - b.along) * d);
+  // signals ahead: this section, then on into the section that carries on where this one ends (up to 2 more)
+  const ahead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).map(s => ({ s, dist: (s.along - best.along) * d }));
+  const feats = settings.showOther ? bt.feat.filter(f => (f.along - best.along) * d > 3 && (f.along - best.along) * d < 5000).map(s => ({ s, dist: (s.along - best.along) * d })) : [];
+  if (dir) {
+    let cur = bt, cd = d, pos = best.along, acc = 0;
+    for (let hop = 0; hop < 2 && acc < 20000; hop++) {
+      const L = cur.cum[cur.cum.length - 1], end = cd > 0 ? L : 0;
+      acc += Math.abs(end - pos);
+      const ln = linkAt(cur, cd > 0); if (!ln || ln.t === bt) break;
+      for (const q of ln.t.sig) { const x = (q.along - ln.along) * ln.dir;
+        if (x > 0 && mineOn(q, ln.t, ln.dir) && !ahead.some(a => a.s.name === q.name && Math.abs(a.dist - (acc + x)) < 300)) ahead.push({ s: q, dist: acc + x }); }
+      if (settings.showOther) for (const q of ln.t.feat) { const x = (q.along - ln.along) * ln.dir; if (x > 0 && acc + x < 5000) feats.push({ s: q, dist: acc + x }); }
+      cur = ln.t; cd = ln.dir; pos = ln.along;
+    }
+  }
+  ahead.sort((a, b) => a.dist - b.dist);
   const sigBehind = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d <= 3).sort((a, b) => (b.along - a.along) * d);
-  const n0 = sigAhead[0];
+  const n0 = ahead[0];
   if (n0) {
-    const dist = Math.abs(n0.along - best.along), si = sigInfo(n0), c = si.col;
-    $("nextNm").innerHTML = `${n0.name}<span class="ty" style="color:${c}">${si.tag}</span>`;
+    const dist = n0.dist, si = sigInfo(n0.s), c = si.col;
+    $("nextNm").innerHTML = `${n0.s.name}<span class="ty" style="color:${c}">${si.tag}</span>`;
     $("nextDot").style.background = c; $("nextDot").style.boxShadow = "0 0 12px " + c;
     $("nextD").textContent = fmtD(dist);
-    $("nextT").textContent = dir ? (eta(dist) ? eta(dist) + " away" : (n0.approach ? "approach signal" : "")) : "direction not known yet";
-    const prevS = sigBehind[0], gap = prevS ? Math.abs(n0.along - prevS.along) : Math.max(dist, 2000);
+    $("nextT").textContent = dir ? (eta(dist) ? eta(dist) + " away" : (n0.s.approach ? "approach signal" : "")) : "direction not known yet";
+    const prevS = sigBehind[0], gap = prevS ? dist + Math.abs(best.along - prevS.along) : Math.max(dist, 2000);
     $("bar").firstElementChild.style.width = Math.max(0, Math.min(100, 100 * (1 - dist / gap))) + "%";
   } else {
     $("nextNm").textContent = "None mapped"; $("nextD").textContent = ""; $("nextT").textContent = "";
     $("bar").firstElementChild.style.width = "0";
   }
-  const items = sigAhead.slice(1, 5).map(s => ({ s, sig: true }))
-    .concat(settings.showOther ? bt.feat.filter(f => (f.along - best.along) * d > 3 && (f.along - best.along) * d < 5000).map(s => ({ s, sig: false })) : [])
-    .sort((a, b) => Math.abs(a.s.along - best.along) - Math.abs(b.s.along - best.along)).slice(0, 5);
-  $("list").innerHTML = items.length ? items.map(({ s, sig }) => {
-    const dist = Math.abs(s.along - best.along);
+  const items = ahead.slice(1, 5).map(a => ({ ...a, sig: true })).concat(feats.map(a => ({ ...a, sig: false })))
+    .sort((a, b) => a.dist - b.dist).slice(0, 5);
+  $("list").innerHTML = items.length ? items.map(({ s, sig, dist }) => {
     const si = sig ? sigInfo(s) : null, col = sig ? si.col : (COL[s.kind] || COL.other);
     const nm = sig ? s.name : (TYPE[s.kind] || s.name);
     const dot = sig && s.approach ? `border:3px solid ${col};background:transparent` : `background:${col}`;
