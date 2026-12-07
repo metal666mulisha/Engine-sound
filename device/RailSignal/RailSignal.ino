@@ -14,6 +14,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include "RailLogic.h"
+#include "Board.h"
 #include "webpage.h"
 
 #define FW_VERSION "1.0"
@@ -145,7 +146,6 @@ static void startWifi() {
 static void stopWifi() { server.stop(); WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); wifiOn = false; }
 
 // ---------------- buttons ----------------
-struct Btn { int pin; bool down = false; uint32_t t0 = 0; bool held = false; };
 static Btn bL{ PIN_BTN_L }, bR{ PIN_BTN_R };
 enum { EV_NONE, EV_SHORT, EV_LONG };
 static int pollBtn(Btn& b, uint32_t longMs) {
