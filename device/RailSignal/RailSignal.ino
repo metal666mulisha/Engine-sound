@@ -324,7 +324,8 @@ static void drawStatus() {
   int y = 36; auto line = [&](const String& k, const String& v) { spr.setTextColor(COL_DIM); spr.drawString(k, 8, y); spr.setTextColor(COL_INK); spr.drawString(v, 96, y); y += 18; };
   line("GPS", gps.valid ? String("fix  ") + gps.sats + " sats  HDOP " + String(gps.hdop, 1) : gps.lastSentence ? "no fix yet" : "no data (" + String(BAUDS[baudIdx]) + " baud)");
   if (gps.valid) line("Position", String(gps.lat, 6) + ", " + String(gps.lon, 6));
-  line("Network", dataInfo());
+  if (eng.loaded()) { auto h = eng.header(); line("Network", String(h->nT) + " sect, " + h->nS + " sig, " + h->nK + " km"); }
+  else line("Network", "none loaded");
   float bv = analogReadMilliVolts(PIN_BAT) * 2 / 1000.0f;
   line("Battery", bv > 4.5f ? String("USB power") : String(bv, 2) + " V");
   line("Brightness", String(brightIdx + 1) + " of 4   (left button)");
