@@ -17,7 +17,7 @@
 #include "Board.h"
 #include "webpage.h"
 
-#define FW_VERSION "1.0"
+#define FW_VERSION "1.1"
 
 // ---------------- pins (T-Display-S3) ----------------
 static const int PIN_POWER_ON = 15, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;
@@ -184,6 +184,34 @@ static void dirArrow(int x, int y, char trav, uint16_t col) {   // up/down trian
   else if (trav == 'D') spr.fillTriangle(x, y, x + 14, y, x + 7, y + 12, col);
 }
 
+// ---------------- battery: smoothed voltage -> state of charge ----------------
+static float battV = 0; static uint32_t battT = 0;
+static void readBatt() {
+  if (battV > 0 && millis() - battT < 1000) return;
+  battT = millis();
+  uint32_t sum = 0; for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(PIN_BAT);
+  const float v = sum / 16.0f * 2.0f / 1000.0f;            // board has a 1:2 divider on GPIO4
+  battV = (battV <= 0 || fabsf(v - battV) > 0.5f) ? v : battV * 0.85f + v * 0.15f;
+}
+static bool onUsbOnly() { return battV > 4.5f; }          // no battery plugged in, running from USB
+static int battPct() {                                     // single-cell LiPo under ~120 mA load
+  static const float V[] = { 3.40f, 3.55f, 3.68f, 3.73f, 3.76f, 3.79f, 3.82f, 3.86f, 3.91f, 3.97f, 4.05f, 4.15f };
+  static const int   P[] = { 0,     5,     10,    20,    30,    40,    50,    60,    70,    80,    90,    100 };
+  if (battV <= V[0]) return 0;
+  for (int i = 1; i < 12; i++) if (battV < V[i]) return P[i - 1] + (int)((battV - V[i - 1]) / (V[i] - V[i - 1]) * (P[i] - P[i - 1]));
+  return 100;
+}
+static void drawBattery(int x, int y) {
+  readBatt();
+  spr.setFont(&fonts::Font2); spr.setTextDatum(textdatum_t::top_left);
+  if (onUsbOnly()) { spr.setTextColor(COL_DIM); spr.drawString("USB", x, y - 1); return; }
+  const int p = battPct();
+  const uint16_t c = p > 40 ? COL_OK : p > 15 ? C(255, 214, 10) : COL_BAD;
+  spr.drawRoundRect(x, y, 24, 12, 2, COL_INK); spr.fillRect(x + 24, y + 3, 2, 6, COL_INK);
+  spr.fillRect(x + 2, y + 2, (20 * p + 50) / 100, 8, c);
+  spr.setTextColor(c); spr.drawString(String(p) + "%", x + 30, y - 1);
+}
+
 static void drawHeader() {
   // km (big), speed, GPS dot
   spr.setTextColor(COL_KM);
@@ -196,6 +224,8 @@ static void drawHeader() {
   spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK);
   spr.setFont(&fonts::FreeSansBold18pt7b);
   spr.drawString(String((int)roundf(view.speed * 3.6f)), W - 6, 2);
+  drawBattery(196, 6);
+  spr.setFont(&fonts::FreeSansBold18pt7b); spr.setTextDatum(textdatum_t::top_right);
   spr.setFont(&fonts::Font2); spr.setTextColor(COL_DIM); spr.drawString("km/h", W - 6, 30);
   uint16_t gc = !gps.valid ? COL_BAD : gps.hdop > 2.5f ? C(255, 214, 10) : COL_OK;
   spr.fillCircle(W - 60, 37, 4, gc);
@@ -326,8 +356,8 @@ static void drawStatus() {
   if (gps.valid) line("Position", String(gps.lat, 6) + ", " + String(gps.lon, 6));
   if (eng.loaded()) { auto h = eng.header(); line("Network", String(h->nT) + " sect, " + h->nS + " sig, " + h->nK + " km"); }
   else line("Network", "none loaded");
-  float bv = analogReadMilliVolts(PIN_BAT) * 2 / 1000.0f;
-  line("Battery", bv > 4.5f ? String("USB power") : String(bv, 2) + " V");
+  readBatt();
+  line("Battery", onUsbOnly() ? String("USB power (no battery)") : String(battPct()) + "%   " + String(battV, 2) + " V");
   line("Brightness", String(brightIdx + 1) + " of 4   (left button)");
   if (wifiOn) { spr.setTextColor(COL_OK); spr.drawString("Wi-Fi ON: join RailSignal / railsignal", 8, y); y += 18; spr.drawString("then open 192.168.4.1", 8, y); }
   else { spr.setTextColor(COL_DIM); spr.drawString("Hold right button 2 s for Wi-Fi upload", 8, y); }
