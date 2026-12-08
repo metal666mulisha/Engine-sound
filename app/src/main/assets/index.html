@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.5";
+const VERSION = "2.6";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -392,13 +392,19 @@ function twoRoads(t, along) {
   const [L, Rr] = side(a) < side(b) ? [a, b] : [b, a];
   return { p, left: { ...L, off: side(L) }, right: { ...Rr, off: side(Rr) } };
 }
-// for a pair of signals: which side (L/R) is the road the recording followed (= the logged signal's road)
+// for a pair of signals: which side (L/R) is the road the logged signal is on.
+// Uses the recording that signal was logged on - NOT the blended line, which near dual track can come
+// from a run on the other road (that put the Up/Down line on the wrong side).
+let rawRuns = [];
 function pairSide(t, q) {
   if (q._side !== undefined) return q._side;
   let sum = 0, n = 0;
-  for (let a = q.along - 300; a <= q.along + 300; a += 25) {
-    const tr = twoRoads(t, a); if (!tr) continue;
-    const rec = pointAt(t, a), dl = osmNear(rec, 25).find(x => x.wi === tr.left.wi), dr = osmNear(rec, 25).find(x => x.wi === tr.right.wi);
+  let own = null, oa = 0;
+  for (const r of rawRuns) { if (r.route !== q.route) continue; const pr = project(r, q.ll); if (pr.d < 15 && (!own || pr.d < own.d)) { own = { r, d: pr.d }; oa = pr.along; } }
+  for (let k = -300; k <= 300; k += 25) {
+    const rec = own ? pointAt(own.r, oa + k) : pointAt(t, q.along + k);
+    const tr = twoRoads(t, own ? project(t, rec).along : q.along + k); if (!tr) continue;
+    const near = osmNear(rec, 25), dl = near.find(x => x.wi === tr.left.wi), dr = near.find(x => x.wi === tr.right.wi);
     if (dl && dr) { sum += dl.d - dr.d; n++; }
   }
   q._side = n >= 3 && Math.abs(sum / n) > .6 ? (sum < 0 ? "L" : "R") : "";
@@ -498,6 +504,7 @@ function loadNetwork(gj) {
     if (p.kind === "grade") { gradeFeats.push({ ...p, pts }); continue; }
     if (pts.length > 1) raw.push({ route: p.route || "Track", pts });
   }
+  rawRuns = raw.map(r => { const cum = [0]; for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + hav(r.pts[i - 1], r.pts[i])); return { route: r.route, pts: r.pts, cum }; });
   for (const m of mergeLines(raw)) {
     const cum = [0];
     for (let i = 1; i < m.pts.length; i++) cum.push(cum[i - 1] + hav(m.pts[i - 1], m.pts[i]));
