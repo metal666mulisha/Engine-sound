@@ -3,11 +3,11 @@
 //   header : "RSG1", version(2), nT, nP, nS, nK, nF, lat0, lon0, nG
 //   track  : p0, pn, len, linkE, linkEAlong, linkEDir, linkS, linkSAlong, linkSDir, s0, sn, k0, kn, f0, fn, spare  (16 fields)
 //   point  : dlat, dlon, cum            (dlat/dlon relative to lat0/lon0)
-//   signal : name[8], along, facing, dirc, role, flags, pair, dlat, dlon
+//   signal : name[8], along, facing, dirc, role, flags (1 approach, 2 adjacent, 16 branch + owner section+1 in bits 8+), pair, dlat, dlon
 //   peg    : along, km
 //   feat   : along, kind
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
@@ -56,6 +56,12 @@ function buildNetwork(gj) {
   }
 }
 
+// branch signal: the section carrying the recording it was logged on (nearest one with that route name)
+function ownerOf(s) {
+  let best = -1, bd = 1e9;
+  for (const t of tracks) if (t.route === s.route) { const d = project(t, s.ll).d; if (d < bd) { bd = d; best = t.idx; } }
+  return best;
+}
 function convert(gj) {
   buildNetwork(gj);
   if (!tracks.length) throw new Error("No track lines in this file");
@@ -73,7 +79,7 @@ function convert(gj) {
       else { const sd = sigInfo(s).dir, f = fwdAt(t, s.along); facing = !sd || !f ? 0 : sd === f ? 1 : -1; }
       const si = sigInfo(s);
       S.push({ s, t, along: s.along, facing, dirc: si.dir === "U" ? 1 : si.dir === "D" ? 2 : 0, role: ROLE_CODE[si.role] || 0,
-        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0), pair: -1 });
+        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
     }
     // pairs: exactly two signals on one spot (dual line / main & loop)
     const mine = S.slice(t.s0);

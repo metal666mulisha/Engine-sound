@@ -20,10 +20,10 @@ struct Feat   { float along; int32_t kind; };
 struct Grade  { int32_t t; float a0, a1; int32_t n, rise; };   // n: 1 in n, 0 = no figure, -1 = level
 #pragma pack(pop)
 
-enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE };
+enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE, R_EXIT };
 static const char* roleText(int r) {
   switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
-               case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; default: return ""; }
+               case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; case R_EXIT: return "balloon exit"; default: return ""; }
 }
 static const char* featText(int k) {
   switch (k) { case 1: return "Station prot. magnet"; case 2: return "Neutral section"; case 3: return "Protected LX"; default: return "Marker"; }
@@ -69,7 +69,7 @@ class Engine {
     K = (const Peg*)p;   p += h->nK * sizeof(Peg);
     F = (const Feat*)p;  p += h->nF * sizeof(Feat);
     G = (const Grade*)p;
-    curT = -1; lastAlong = 0; dir = 0; odo = 0; manualRole = 0; manualSig = nullptr;
+    curT = -1; viaT = -1; viaOdo = 0; lastAlong = 0; dir = 0; odo = 0; manualRole = 0; manualSig = nullptr;
     ok = true; return true;
   }
   bool loaded() const { return ok; }
@@ -94,7 +94,7 @@ class Engine {
     float realD = bd + (bt == curT ? 15.0f : 0.0f);
     if (bt < 0 || realD > 400) { v.onTrack = false; v.offBy = realD; curT = -1; dir = 0; return; }
     v.onTrack = true;
-    if (bt != curT) { curT = bt; lastAlong = ba; dir = 0; }
+    if (bt != curT) { viaT = curT; viaOdo = odo; curT = bt; lastAlong = ba; dir = 0; }
     const float moved = ba - lastAlong;
     if (fabsf(moved) > 4) { dir = moved > 0 ? 1 : -1; odo += fabsf(moved); lastAlong = ba; }
     if (!dir && courseOk && speedMs > 1.5f) {            // not moved far enough yet: use GPS heading
@@ -148,7 +148,7 @@ class Engine {
       const Track& n = T[nt];
       for (int i = 0; i < n.sn; i++) {
         const Sig* s = &S[n.s0 + i]; const float x = (s->along - na0) * nd;
-        if (x <= 0 || !(allSigs || s->facing == 0 || s->facing == nd)) continue;
+        if (x <= 0 || !visibleOn(s, nd)) continue;
         bool dup = false; for (int k = 0; k < na; k++) if (ahead[k].s && !strcmp(ahead[k].s->name, s->name) && fabsf(ahead[k].dist - (acc + x)) < 300) dup = true;
         if (!dup) addItem(ahead, na, 24, s, nullptr, acc + x);
       }
@@ -200,18 +200,24 @@ class Engine {
   }
 
   // for the track drawing: which signals to show
-  bool visibleOn(const Sig* s, int dT) const { return allSigs || s->facing == 0 || s->facing == dT; }
+  bool visibleOn(const Sig* s, int dT) const { return branchOk(s) && (allSigs || s->facing == 0 || s->facing == dT); }
   bool hiddenByRoad(const Sig* s) const { return isHidden(s); }
   int curDir() const { return dir; }
 
  private:
   const Header* h = nullptr; const Track* T = nullptr; const Pt* P = nullptr; const Sig* S = nullptr; const Peg* K = nullptr; const Feat* F = nullptr; const Grade* G = nullptr;
   bool ok = false;
-  int curT = -1, dir = 0; float lastAlong = 0, odo = 0;
+  int curT = -1, dir = 0; float lastAlong = 0, odo = 0; int viaT = -1; float viaOdo = 0;
   int manualRole = 0; const Sig* manualSig = nullptr; float manualOdo = 0;
   const Sig* hidden[16]; int hiddenN = 0;
 
-  bool visible(const Sig* s) const { return allSigs || s->facing == 0 || s->facing == dir; }
+  bool visible(const Sig* s) const { return branchOk(s) && (allSigs || s->facing == 0 || s->facing == dir); }
+  // branch signal (e.g. a balloon exit beside the main line): only on its own section, or just after leaving it
+  bool branchOk(const Sig* s) const {
+    if (!(s->flags & 16)) return true;
+    const int owner = (s->flags >> 8) - 1;
+    return owner < 0 || curT == owner || (viaT == owner && odo - viaOdo < 1500);
+  }
   bool isHidden(const Sig* s) const { for (int i = 0; i < hiddenN; i++) if (hidden[i] == s) return true; return false; }
 
   void project(int ti, float dlat, float dlon, float mx, float my, float& bestD, float& bestA, int& seg) const {

@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.6";
+const VERSION = "2.7";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -476,7 +476,7 @@ for (const [id, i] of [["roadA", 0], ["roadB", 1]]) $(id).addEventListener("clic
 // location codes on the dual-line sections of the route maps (Hay Point to Wotonga, Coppabella to Ingsdon)
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
 // signals the 14/16/18 · 23/25/27 pattern doesn't cover, set from the route maps
-const ROLE_OF = { RE15: "main line", RE17: "loop" };
+const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
@@ -833,7 +833,13 @@ function linkAt(t, atEnd) {
   return (t[key] = best);
 }
 // is this signal one for the way you're going, on section t moving with sign dT
+// signals marked branch:true (e.g. Mj23, the exit from the Millennium balloon) sit right beside the main line
+// but only matter if you're on, or have just come off, the line they were logged on
+let via = { route: "", t: null, along: 0 };
+const branchOk = s => !s.branch || !lastTrack || lastTrack.route === s.route ||
+  (via.route === s.route && via.t === lastTrack && lastProj && Math.abs(lastProj.along - via.along) < 1500);
 function mineOn(s, t, dT) {
+  if (!branchOk(s)) return false;
   if (settings.allSigs) return true;
   if (dT && s.route === t.route && typeof s.flag === "boolean") return (dT > 0) !== s.flag;
   const sd = sigInfo(s).dir, f = fwdAt(t, s.along), td = !dT || !f ? "" : dT > 0 ? f : f === "U" ? "D" : "U";
@@ -876,6 +882,7 @@ function update(ll, kmh) {
   const segB = bearing(bt.pts[best.seg], bt.pts[best.seg + 1]);
   if (heading != null && kmh > 4) { const cd = Math.cos(rad(heading - segB)); if (Math.abs(cd) > .35) dir = cd > 0 ? 1 : -1; }
   else if (lastTrack === bt && lastProj && kmh > 2) { const dA = best.along - lastProj.along; if (Math.abs(dA) > 4) dir = dA > 0 ? 1 : -1; }
+  if (lastTrack && lastTrack !== bt) via = { route: lastTrack.route, t: bt, along: best.along };
   lastTrack = bt; lastProj = best;
 
   // km readout to the metre

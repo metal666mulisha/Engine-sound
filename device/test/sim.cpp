@@ -47,5 +47,16 @@ int main(int argc, char** argv) {
   drive("Re14", "Re15", 1500, "Riverside Up");
   drive("Ng13", "Ng16", 300, "N Goonyella -> Ec");
   drive("Sc14", "Sc16", 100, "Suttor Ck Down");
+  { // Mj23 (balloon exit) must not show on the main line, but must show coming out of the balloon
+    const Header* h = E.header(); int tm = -1, tb = -1;
+    for (int t = 0; t < h->nT; t++) { const Track* T = E.track(t); for (int i = 0; i < T->sn; i++) { if (!strcmp(E.sig(T->s0+i)->name, "Mj23")) tm = t; if (!strcmp(E.sig(T->s0+i)->name, "Mj24")) tb = t; } }
+    auto run = [&](int t, float a0, float a1, const char* lab) { View v; E = Engine(); E.load(buf.data(), buf.size());
+      for (int k = 0; k <= 20; k++) { double la, lo; pointAt(t, a0 + (a1 - a0) * k / 20, la, lo); E.update(la, lo, 12, 0, false, v); }
+      printf("%-26s next %s %.0f m | ", lab, nm(v.next), v.next.dist); for (int i = 0; i < v.nList; i++) printf("%s %.0f, ", nm(v.list[i]), v.list[i].dist); printf("\n"); };
+    const float am = alongOf(tm, "Mj23");
+    run(tm, am - 600, am - 100, "Main line, one way");
+    run(tm, am + 600, am + 100, "Main line, other way");
+    run(tb, 0, E.track(tb)->len - 150, "Balloon toward exit");
+  }
   return 0;
 }

@@ -73,7 +73,7 @@ function mergeLines(raw) {
   return out;
 }
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
-const ROLE_OF = { RE15: "main line", RE17: "loop" };
+const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
@@ -130,11 +130,11 @@ function attachGrades(t) {
 //   header : "RSG1", version(2), nT, nP, nS, nK, nF, lat0, lon0, nG
 //   track  : p0, pn, len, linkE, linkEAlong, linkEDir, linkS, linkSAlong, linkSDir, s0, sn, k0, kn, f0, fn, spare  (16 fields)
 //   point  : dlat, dlon, cum            (dlat/dlon relative to lat0/lon0)
-//   signal : name[8], along, facing, dirc, role, flags, pair, dlat, dlon
+//   signal : name[8], along, facing, dirc, role, flags (1 approach, 2 adjacent, 16 branch + owner section+1 in bits 8+), pair, dlat, dlon
 //   peg    : along, km
 //   feat   : along, kind
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
@@ -183,6 +183,12 @@ function buildNetwork(gj) {
   }
 }
 
+// branch signal: the section carrying the recording it was logged on (nearest one with that route name)
+function ownerOf(s) {
+  let best = -1, bd = 1e9;
+  for (const t of tracks) if (t.route === s.route) { const d = project(t, s.ll).d; if (d < bd) { bd = d; best = t.idx; } }
+  return best;
+}
 function convert(gj) {
   buildNetwork(gj);
   if (!tracks.length) throw new Error("No track lines in this file");
@@ -200,7 +206,7 @@ function convert(gj) {
       else { const sd = sigInfo(s).dir, f = fwdAt(t, s.along); facing = !sd || !f ? 0 : sd === f ? 1 : -1; }
       const si = sigInfo(s);
       S.push({ s, t, along: s.along, facing, dirc: si.dir === "U" ? 1 : si.dir === "D" ? 2 : 0, role: ROLE_CODE[si.role] || 0,
-        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0), pair: -1 });
+        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
     }
     // pairs: exactly two signals on one spot (dual line / main & loop)
     const mine = S.slice(t.s0);
