@@ -1,3 +1,5 @@
+#include "driver/gpio.h"
+#include "esp_sleep.h"
 // Rail Signal for the LILYGO T-Display-S3 (ESP32-S3, 1.9" 170x320)
 // Shows km, next signal and what's ahead from your Rail Map network, using a GPS module.
 //
@@ -17,7 +19,7 @@
 #include "Board.h"
 #include "webpage.h"
 
-#define FW_VERSION "1.1"
+#define FW_VERSION "1.2"
 
 // ---------------- pins (T-Display-S3) ----------------
 static const int PIN_POWER_ON = 15, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;
@@ -376,7 +378,55 @@ static void render() {
 }
 
 // ---------------- setup / loop ----------------
+// ---------------- low-battery cut-off ----------------
+// Below CUT_V (under load) for 30 s: GPS into backup mode, screen off, ESP32 deep sleep.
+// Wakes every 10 min to look: it only starts again once the battery is charging/charged (above WAKE_V),
+// or when you press KEY and the battery has enough left.
+static const float CUT_V = 3.20f, WARN_V = 3.35f, WAKE_V = 3.70f;
+static uint32_t lowSince = 0; static bool warned = false;
+static float quickBattV() { uint32_t s = 0; for (int i = 0; i < 16; i++) s += analogReadMilliVolts(PIN_BAT); return s / 16.0f * 2.0f / 1000.0f; }
+static void gpsBackupMode() {   // u-blox UBX-RXM-PMREQ: backup mode, no timeout (other GPS chips just ignore it)
+  uint8_t m[] = { 0xB5, 0x62, 0x02, 0x41, 0x08, 0x00, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0 };
+  uint8_t a = 0, b = 0; for (int i = 2; i < 14; i++) { a += m[i]; b += a; } m[14] = a; m[15] = b;
+  Serial1.write(m, sizeof m); Serial1.flush(); delay(50);
+}
+static void sleepNow(bool gpsAwake) {
+  if (gpsAwake) gpsBackupMode();
+  lcd.setBrightness(0); lcd.sleep();
+  digitalWrite(PIN_POWER_ON, LOW); gpio_hold_en((gpio_num_t)PIN_POWER_ON); gpio_deep_sleep_hold_en();
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_R, 0);          // KEY button
+  esp_sleep_enable_timer_wakeup(10ULL * 60 * 1000000);              // look again in 10 min
+  esp_deep_sleep_start();
+}
+static void lowBatteryCheck() {
+  readBatt();
+  if (onUsbOnly() || battV < 2.5f) { lowSince = 0; return; }       // no battery / reading not valid
+  if (battV < WARN_V && !warned) { warned = true; toast("Battery low", 4000); }
+  if (battV > WARN_V + 0.1f) warned = false;
+  if (battV >= CUT_V) { lowSince = 0; return; }
+  if (!lowSince) lowSince = millis();
+  if (millis() - lowSince > 30000) {
+    spr.fillScreen(COL_BG); spr.setFont(&fonts::FreeSansBold12pt7b); spr.setTextColor(COL_BAD);
+    spr.setTextDatum(textdatum_t::middle_center); spr.drawString("Battery flat", W / 2, H / 2 - 14);
+    spr.setFont(&fonts::Font2); spr.setTextColor(COL_DIM); spr.drawString("Switching off - charge to restart", W / 2, H / 2 + 16);
+    spr.pushSprite(0, 0); delay(4000);
+    sleepNow(true);
+  }
+}
+
 void setup() {
+  {   // woken from the low-battery sleep: stay asleep unless it's been charged (or KEY pressed with charge left)
+    const esp_sleep_wakeup_cause_t why = esp_sleep_get_wakeup_cause();
+    if (why == ESP_SLEEP_WAKEUP_TIMER || why == ESP_SLEEP_WAKEUP_EXT0) {
+      const float v = quickBattV();
+      if (v < 4.5f && v < (why == ESP_SLEEP_WAKEUP_TIMER ? WAKE_V : CUT_V + 0.1f)) {
+        esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_R, 0);
+        esp_sleep_enable_timer_wakeup(10ULL * 60 * 1000000);
+        esp_deep_sleep_start();                                       // PIN_POWER_ON is still held low
+      }
+    }
+  }
+  gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
   pinMode(PIN_POWER_ON, OUTPUT); digitalWrite(PIN_POWER_ON, HIGH);   // keeps the screen powered on battery
   pinMode(PIN_BTN_L, INPUT_PULLUP); pinMode(PIN_BTN_R, INPUT_PULLUP);
   Serial.begin(115200);
@@ -391,10 +441,12 @@ void setup() {
   if (!LittleFS.begin(true, "/littlefs", 10, "ffat")) toast("Storage error");
   if (!loadRail()) toast(LittleFS.exists("/rail.bin") ? "Network file unreadable" : "No network loaded", 3000);
   Serial1.begin(BAUDS[0], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX); baudSince = millis();
+  for (int i = 0; i < 8; i++) Serial1.write(0xFF);                 // any bytes wake the GPS from backup mode
 }
 
 void loop() {
   pollGps();
+  lowBatteryCheck();
   if (wifiOn) server.handleClient();
   if (newFix) { newFix = false; eng.update(gps.lat, gps.lon, gps.speed, gps.course, gps.courseOk, view); }
   if (gps.valid && millis() - gps.lastFix > 5000) { gps.valid = false; view = rail::View(); }
