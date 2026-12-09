@@ -385,10 +385,16 @@ static void render() {
 static const float CUT_V = 3.20f, WARN_V = 3.35f, WAKE_V = 3.70f;
 static uint32_t lowSince = 0; static bool warned = false;
 static float quickBattV() { uint32_t s = 0; for (int i = 0; i < 16; i++) s += analogReadMilliVolts(PIN_BAT); return s / 16.0f * 2.0f / 1000.0f; }
-static void gpsBackupMode() {   // u-blox UBX-RXM-PMREQ: backup mode, no timeout (other GPS chips just ignore it)
-  uint8_t m[] = { 0xB5, 0x62, 0x02, 0x41, 0x08, 0x00, 0, 0, 0, 0, 0x02, 0, 0, 0, 0, 0 };
-  uint8_t a = 0, b = 0; for (int i = 2; i < 14; i++) { a += m[i]; b += a; } m[14] = a; m[15] = b;
-  Serial1.write(m, sizeof m); Serial1.flush(); delay(50);
+static void gpsBackupMode() {
+  // u-blox UBX-RXM-PMREQ (16-byte form, M8/M10): backup mode, no timeout, force, wake on UART RX activity.
+  // MAX-M10S: drops to ~tens of uA; any byte from the board at power-up wakes it again.
+  uint8_t m[24] = { 0xB5, 0x62, 0x02, 0x41, 0x10, 0x00,
+                    0x00, 0, 0, 0,             // version 0, reserved
+                    0, 0, 0, 0,                // duration 0 = until woken
+                    0x06, 0, 0, 0,             // flags: backup | force
+                    0x08, 0, 0, 0 };           // wakeupSources: UART RX
+  uint8_t a = 0, c = 0; for (int i = 2; i < 22; i++) { a += m[i]; c += a; } m[22] = a; m[23] = c;
+  Serial1.write(m, sizeof m); Serial1.flush(); delay(100);
 }
 static void sleepNow(bool gpsAwake) {
   if (gpsAwake) gpsBackupMode();
