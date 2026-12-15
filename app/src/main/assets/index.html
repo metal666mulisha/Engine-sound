@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.7";
+const VERSION = "2.8";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -298,6 +298,7 @@ setStyle(settings.style);
 const COL = { signal: "#ff453a", up: "#ff453a", down: "#2fd3ff", unk: "#e5e5ea", approach: "#ff9f0a", shunt: "#bf5af2", km: "#ffd60a", speed: "#30d158", neutral: "#bf5af2",
               crossing: "#ff375f", marker: "#8e8e93", other: "#64d2ff" };
 const TYPE = { speed: "Station protection magnet", neutral: "Neutral section", crossing: "Protected level crossing", marker: "$ signal (number not logged)", other: "Marker" };
+const kindName = p => p.kind === "other" && p.name ? p.name : (TYPE[p.kind] || p.name); // named markers keep their own name
 const netLayer = L.layerGroup().addTo(map);
 let tracks = [], points = [], netStats = "";
 
@@ -628,7 +629,7 @@ function showPointPopup(pt, group) {
   const sigName = q => sigSpan(q) + (q.shunt ? " (shunt)" : "") + `<br><small style="color:${sigInfo(q).col};font-weight:700">${sigInfo(q).text}</small>`;
   const many = group && group.length > 1;
   const title = many ? group.map(sigName).join("<br>") : pt.kind === "km" ? (pt.estimated ? "~" : "") + pt.name + " km peg" :
-    pt.kind === "signal" ? sigName(pt) : (TYPE[pt.kind] || pt.name);
+    pt.kind === "signal" ? sigName(pt) : kindName(pt);
   const note = many ? group.map(q => `${q.name}: "${q.raw}"`).join("<br>") : pt.estimated ? "Estimated from peg spacing" : `Logged as "${pt.raw}"`;
   L.popup({ offset: [0, -4] }).setLatLng(pt.ll).setContent(
     `<b style="font-size:16px">${title}</b><br><span class="pk">${kmText(k)}</span>` +
@@ -726,7 +727,7 @@ function renderResults() {
   points.filter(p => p.kind === "signal" && p.name.toLowerCase().startsWith(q)).forEach(p =>
     hits.push({ label: p.name, sub: p.route, ll: p.ll, col: sigInfo(p).col, pt: p }));
   points.filter(p => !["signal", "km", "marker"].includes(p.kind) && ((TYPE[p.kind] || "") + " " + (p.name || "")).toLowerCase().includes(q)).forEach(p =>
-    hits.push({ label: TYPE[p.kind] || p.name, sub: p.route, ll: p.ll, col: COL[p.kind] || COL.other, pt: p }));
+    hits.push({ label: kindName(p), sub: p.route, ll: p.ll, col: COL[p.kind] || COL.other, pt: p }));
   hits = hits.slice(0, 40);
   out.innerHTML = hits.length ? "" : '<div class="empty">Nothing found</div>';
   hits.forEach(h => {
@@ -980,7 +981,7 @@ function update(ll, kmh) {
     .sort((a, b) => a.dist - b.dist).slice(0, 5);
   $("list").innerHTML = items.length ? items.map(({ s, sig, dist }) => {
     const si = sig ? sigInfo(s) : null, col = sig ? si.col : s.kind === "grade" ? s.gt.col : (COL[s.kind] || COL.other);
-    const nm = sig ? s.name : s.kind === "grade" ? `<span style="color:${s.gt.col}">${s.gt.arrow}</span> Grade ${s.gt.text}` : (TYPE[s.kind] || s.name);
+    const nm = sig ? s.name : s.kind === "grade" ? `<span style="color:${s.gt.col}">${s.gt.arrow}</span> Grade ${s.gt.text}` : kindName(s);
     const dot = sig && s.approach ? `border:3px solid ${col};background:transparent` : `background:${col}`;
     return `<div class="row"><span class="dot" style="${dot}"></span><span class="nm">${nm}${sig ? `<span class="ty" style="color:${col}">${si.tag}</span>` : ""}</span>
       <span class="t num">${eta(dist)}</span><span class="ds num">${fmtD(dist)}</span></div>`;
