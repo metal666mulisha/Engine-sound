@@ -163,7 +163,7 @@
     <div><div class="k">NEXT SIGNAL</div><div class="nm" id="nextNm">—</div></div>
     <div class="ds"><div class="d num" id="nextD"></div><div class="t num" id="nextT"></div></div>
   </div>
-  <div id="road"><span class="lab">ROAD</span><button id="roadA"></button><button id="roadB"></button></div>
+  <div id="road"><span class="lab">ROAD</span><button id="roadA"></button><button id="roadB"></button><button id="roadC" style="display:none"></button></div>
   <div id="bar"><div></div></div>
   <div id="list"><div class="empty">Not on a mapped line yet</div></div>
   <div id="behind"></div>
@@ -208,7 +208,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.8";
+const VERSION = "2.9";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -455,17 +455,16 @@ async function fetchOsm(quiet) {
 let roadPick = null; // buttons state for the current pair
 function setRoadUI(pair) {
   const box = $("road");
-  if (!pair || !pair.btns[0].key || !pair.btns[1].key) { box.style.display = "none"; roadPick = null; return; }
+  if (!pair || pair.btns.some(x => !x.key)) { box.style.display = "none"; roadPick = null; return; }
   box.style.display = "flex";
-  const [a, b] = pair.btns; roadPick = pair;
+  roadPick = pair;
   const lab = q => `${q.name}<small>${sigInfo(q).role || "road"}</small>`;
-  $("roadA").innerHTML = lab(a.q); $("roadB").innerHTML = lab(b.q);
-  for (const [el, x] of [[$("roadA"), a], [$("roadB"), b]]) {
+  $("roadC").style.display = pair.btns.length > 2 ? "" : "none";
+  pair.btns.forEach((x, i) => { const el = $(["roadA", "roadB", "roadC"][i]); el.innerHTML = lab(x.q);
     el.classList.toggle("on", pair.pick === x.q);
-    el.classList.toggle("guess", !pair.pick && pair.guess === x.q);
-  }
+    el.classList.toggle("guess", !pair.pick && pair.guess === x.q); });
 }
-for (const [id, i] of [["roadA", 0], ["roadB", 1]]) $(id).addEventListener("click", () => {
+for (const [id, i] of [["roadA", 0], ["roadB", 1], ["roadC", 2]]) $(id).addEventListener("click", () => {
   if (!roadPick) return; const k = roadPick.btns[i].key;
   road.manual = road.manual === k ? "" : k; road.manualAt = Date.now(); road.manualAlong = lastProj ? lastProj.along : 0;
   if (last) update(last.ll, last.kmh);
@@ -487,7 +486,7 @@ function sigInfo(p) {
   // Newlands line (Abbot Point - North Goonyella maps): numbering runs the other way, 13-20 are Down
   if ((FLIP.has(loc) || (loc === "NG" && ((n >= 15 && n <= 20) || n === 27))) && n <= 29) dir = dir === "U" ? "D" : dir === "D" ? "U" : dir;
   // dual-line sections (route maps label an Up line and a Down line): no main/loop, say which line instead
-  const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : ROLE_OF[loc + n] ? ROLE_OF[loc + n] : DUAL.has(loc) ? "" :
+  const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : p.line === "angle" ? "Angle" : ROLE_OF[loc + n] ? ROLE_OF[loc + n] : DUAL.has(loc) ? "" :
     ({ 14: "home", 16: "main line", 18: "loop", 27: "home", 25: "main line", 23: "loop" }[n] || "");
   const col = dir === "U" ? COL.up : dir === "D" ? COL.down : COL.unk;
   const words = [dir === "U" ? "Up" : dir === "D" ? "Down" : "Direction unknown", p.approach ? (role ? "approach to " + role : "approach") : role].filter(Boolean);
@@ -925,8 +924,20 @@ function update(ll, kmh) {
     const used = new Set(), pairs = [];
     for (const q of cand) { if (used.has(q)) continue;
       const mate = cand.filter(p => p !== q && !used.has(p) && hav(p.ll, q.ll) < 6);
-      if (mate.length === 1) { pairs.push([q, mate[0]]); used.add(q); used.add(mate[0]); } }
+      if (mate.length === 1) { pairs.push([q, mate[0]]); used.add(q); used.add(mate[0]); }
+      else if (mate.length === 2 && mate[0] !== mate[1] && hav(mate[0].ll, mate[1].ll) < 6) {
+        const rl = [q, ...mate].map(x => sigInfo(x).role);
+        if (rl.every(Boolean) && new Set(rl).size === 3) { pairs.push([q, ...mate]); [q, ...mate].forEach(x => used.add(x)); } } }
     for (const ps of pairs) {
+      if (ps.length === 3) { // three roads at one spot: Angle / Up line / Down line - by your tap, else the running line for your direction
+        const ORD = ["Angle", "Up line", "Down line"], rk = x => sigInfo(x).role, srt = ps.slice().sort((a, b) => ORD.indexOf(rk(a)) - ORD.indexOf(rk(b)));
+        let pick = null, how = "";
+        if (road.manual) { pick = srt.find(x => rk(x) === road.manual) || null; how = "manual"; }
+        if (!pick && travelDir) { const want = travelDir === "U" ? "Up line" : "Down line"; pick = srt.find(x => rk(x) === want) || null; how = "dir"; }
+        if (!pairUI && srt.some(ahead)) pairUI = { byRole: true, pick, how, btns: srt.map(x => ({ q: x, key: rk(x) })), guess: null };
+        if (pick) srt.forEach(x => { if (x !== pick) hide.add(x); });
+        continue;
+      }
       const rec = ps.find(q => !q.adjacent) || ps[0], oth = ps.find(q => q !== rec);
       const roleOf = q => sigInfo(q).role, rr = roleOf(rec), ro = roleOf(oth);
       const byRole = rr && ro && rr !== ro;
