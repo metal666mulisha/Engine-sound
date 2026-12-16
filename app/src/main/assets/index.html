@@ -54,6 +54,10 @@
   #road button.on { border-color:#ffd60a; background:rgba(255,214,10,.20); color:#fff; }
   #road button.on small { color:#ffe866; }
   #road button.guess { border-style:dashed; border-color:#ffd60a; }
+  #profWrap { display:none; margin:2px 0 8px; padding:6px 8px 4px; border-radius:12px; background:#121723; border:1px solid var(--line); }
+  #profHead { display:flex; align-items:center; justify-content:space-between; font-size:10px; font-weight:700; letter-spacing:.08em; color:var(--dim); margin-bottom:2px; }
+  #profHead .net { font-variant-numeric:tabular-nums; letter-spacing:0; }
+  #profSvg { width:100%; height:76px; display:block; overflow:visible; }
   #bar { height:5px; background:var(--panel2); border-radius:3px; overflow:hidden; margin:0 0 6px; }
   #bar div { height:100%; width:0; background:linear-gradient(90deg,var(--app),var(--sig)); transition:width .6s; }
   #list .row { display:flex; align-items:center; padding:7px 0; border-top:1px solid var(--line); font-size:17px; }
@@ -153,6 +157,8 @@
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
   <button class="fab" id="bLayers" title="Map style">
     <svg viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg></button>
+  <button class="fab" id="bProf" title="5 km gradient profile">
+    <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 5-7 4 4"/><path d="M3 20h18"/></svg></button>
   <button class="fab" id="bMenu" title="Settings">
     <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
 </div>
@@ -165,6 +171,10 @@
     <div class="ds"><div class="d num" id="nextD"></div><div class="t num" id="nextT"></div></div>
   </div>
   <div id="road"><span class="lab">ROAD</span><button id="roadA"></button><button id="roadB"></button><button id="roadC" style="display:none"></button></div>
+  <div id="profWrap">
+    <div id="profHead"><span>5 KM TRACK PROFILE</span><span class="net" id="profNet"></span></div>
+    <svg id="profSvg" viewBox="0 0 360 76" preserveAspectRatio="none"></svg>
+  </div>
   <div id="bar"><div></div></div>
   <div id="list"><div class="empty">Not on a mapped line yet</div></div>
   <div id="behind"></div>
@@ -181,6 +191,7 @@
   <div class="opt" style="display:block"><div>Signal colours<small><span style="color:#ff453a;font-weight:800">● Up</span> (13–20) &nbsp; <span style="color:#2fd3ff;font-weight:800">● Down</span> (21–29) &nbsp; ◯ ring = approach<br>Up 14 home · 16 main · 18 loop &nbsp;|&nbsp; Down 27 home · 25 main · 23 loop</small></div></div>
   <div class="opt"><div>All signals<small>Off: only signals for the way you're travelling (Up or Down)</small></div><div class="sw" data-k="allSigs"></div></div>
   <div class="opt"><div>Look ahead<small>Keeps more of the track ahead of you on screen</small></div><div class="sw" data-k="lookahead"></div></div>
+  <div class="opt"><div>5 km gradient profile<small>Mini side-view of hills &amp; dips (2 km behind, 3 km ahead)</small></div><div class="sw" data-k="showProfile"></div></div>
   <div class="opt"><div>Estimated km pegs<small>Pegs worked out from spacing (shown as ~N)</small></div><div class="sw" data-k="showEst"></div></div>
   <div class="opt"><div>Other markers<small>$ signals, station protection magnets (Sp), neutral sections (N), protected level crossings (LX)</small></div><div class="sw" data-k="showOther"></div></div>
   <div class="sec">NETWORK</div>
@@ -209,7 +220,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.10";
+const VERSION = "2.11";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -253,7 +264,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
-const settings = Object.assign({ style: "street", lookahead: true, showEst: true, showOther: true, allSigs: false }, store.get("settings", {}));
+const settings = Object.assign({ style: "street", lookahead: true, showProfile: true, showEst: true, showOther: true, allSigs: false }, store.get("settings", {}));
 const saveSettings = () => store.set("settings", settings);
 
 // ================= map + cached tiles =================
@@ -688,15 +699,26 @@ $("bLayers").onclick = () => {
   setStyle(next); toast({ street: "Street map", dark: "Night map", sat: "Satellite" }[next], 1200);
 };
 document.querySelectorAll("#styleSeg button").forEach(b => b.onclick = () => setStyle(b.dataset.s));
+function syncProfBtn() {
+  $("bProf").classList.toggle("on", !!settings.showProfile);
+  const sw = document.querySelector('.sw[data-k="showProfile"]');
+  if (sw) sw.classList.toggle("on", !!settings.showProfile);
+  if (!settings.showProfile) $("profWrap").style.display = "none";
+}
+$("bProf").onclick = () => {
+  settings.showProfile = !settings.showProfile; saveSettings(); syncProfBtn();
+  toast(settings.showProfile ? "5 km profile on" : "5 km profile off", 1200);
+  if (last) update(last.ll, last.kmh);
+};
+syncProfBtn();
 document.querySelectorAll(".sw").forEach(sw => {
   const k = sw.dataset.k; sw.classList.toggle("on", !!settings[k]);
   sw.parentElement.onclick = () => {
-    settings[k] = !settings[k]; sw.classList.toggle("on", settings[k]); saveSettings(); applyVisibility(); dimDots(); if (last) update(last.ll, last.kmh);
-    if (last) update(last.ll, last.kmh);
+    settings[k] = !settings[k]; sw.classList.toggle("on", settings[k]); saveSettings(); applyVisibility(); dimDots(); syncProfBtn(); if (last) update(last.ll, last.kmh);
   };
 });
 $("sheet").addEventListener("click", e => {
-  if (e.target.closest("#list, #road")) return;
+  if (e.target.closest("#list, #road, #profWrap")) return;
   $("sheet").classList.toggle("compact"); store.set("compact", $("sheet").classList.contains("compact"));
 });
 if (store.get("compact", false)) $("sheet").classList.add("compact");
@@ -817,6 +839,131 @@ function gradeText(g, d) {
   return { arrow: r > 0 ? "▲" : r < 0 ? "▼" : "◆", text: (fig || (r > 0 ? "rising" : "falling")) + (r > 0 && fig ? " rising" : r < 0 && fig ? " falling" : ""),
            col: r > 0 ? "#ff9f0a" : r < 0 ? "#30d158" : "#aeaeb2" };
 }
+// Gather gradient segments across [-backM, +fwdM] relative to (bt, along) in travel direction d,
+// stitching seamlessly into connected track sections ahead and behind via linkAt().
+function gradesWindow(bt, along, d, backM, fwdM) {
+  const segs = [];
+  const addFrom = (t, baseAlong, dirT, xOff, loLim, hiLim) => {
+    for (const g of (t.grades || [])) {
+      const u0 = (g.a0 - baseAlong) * dirT + xOff, u1 = (g.a1 - baseAlong) * dirT + xOff;
+      const x0 = Math.max(loLim, Math.min(u0, u1)), x1 = Math.min(hiLim, Math.max(u0, u1));
+      if (x1 - x0 < 5) continue;
+      const r = g.grade === "LEVEL" ? 0 : g.rise * dirT;
+      const n = g.grade && g.grade !== "LEVEL" ? (parseInt(g.grade.slice(3), 10) || 0) : 0;
+      const slope = g.grade === "LEVEL" ? 0 : (n > 0 ? r / n : r ? r / 200 : 0);
+      segs.push({ x0, x1, r, n, approx: !n && g.grade !== "LEVEL" && !!r, slope, level: g.grade === "LEVEL" });
+    }
+  };
+  addFrom(bt, along, d, 0, -backM, fwdM);
+  // hop forward up to fwdM
+  let cur = bt, cd = d, pos = along, acc = 0;
+  for (let hop = 0; hop < 2 && acc < fwdM; hop++) {
+    const L = cur.cum[cur.cum.length - 1];
+    acc += Math.abs((cd > 0 ? L : 0) - pos);
+    if (acc >= fwdM) break;
+    const ln = linkAt(cur, cd > 0); if (!ln || ln.t === bt) break;
+    addFrom(ln.t, ln.along, ln.dir, acc, acc, fwdM);
+    cur = ln.t; cd = ln.dir; pos = ln.along;
+  }
+  // hop backward up to -backM
+  cur = bt; cd = -d; pos = along; acc = 0;
+  for (let hop = 0; hop < 2 && acc < backM; hop++) {
+    const L = cur.cum[cur.cum.length - 1];
+    acc += Math.abs((cd > 0 ? L : 0) - pos);
+    if (acc >= backM) break;
+    const ln = linkAt(cur, cd > 0); if (!ln || ln.t === bt) break;
+    // walking backwards along ln.t in direction ln.dir corresponds to forward travel in -ln.dir
+    addFrom(ln.t, ln.along, -ln.dir, -acc, -backM, -acc);
+    cur = ln.t; cd = ln.dir; pos = ln.along;
+  }
+  segs.sort((a, b) => a.x0 - b.x0);
+  // build non-overlapping sorted spans covering [-backM, fwdM]
+  const out = []; let xCur = -backM;
+  for (const s of segs) {
+    if (s.x1 <= xCur) continue;
+    const a = Math.max(xCur, s.x0);
+    if (a > xCur + 5) out.push({ x0: xCur, x1: a, r: 0, n: 0, slope: 0, gap: true });
+    out.push({ ...s, x0: a });
+    xCur = s.x1;
+  }
+  if (xCur < fwdM - 5) out.push({ x0: xCur, x1: fwdM, r: 0, n: 0, slope: 0, gap: true });
+  return out;
+}
+function renderProfile(bt, along, d) {
+  const wrap = $("profWrap"), svg = $("profSvg"), netEl = $("profNet");
+  if (!settings.showProfile || !bt) { wrap.style.display = "none"; return; }
+  wrap.style.display = "block";
+  const W = 360, H = 76, PAD_T = 16, PAD_B = 16, BACK = 2000, FWD = 3000, SPAN = BACK + FWD;
+  const xPx = x => ((x + BACK) / SPAN) * W;
+  if (!d) {
+    netEl.textContent = "-2 km · YOU · +3 km";
+    svg.innerHTML = `<line x1="0" y1="42" x2="${W}" y2="42" stroke="#3a4152" stroke-dasharray="4 4" stroke-width="1.5"/>
+      <text x="${W/2}" y="35" fill="#8d97a8" font-size="11" font-weight="600" text-anchor="middle">Move to show 5 km gradient profile</text>`;
+    return;
+  }
+  const spans = gradesWindow(bt, along, d, BACK, FWD);
+  const hasAny = spans.some(s => !s.gap);
+  if (!hasAny) {
+    netEl.textContent = "no grade data";
+    svg.innerHTML = `<line x1="0" y1="42" x2="${W}" y2="42" stroke="#3a4152" stroke-dasharray="4 4" stroke-width="1.5"/>
+      <circle cx="${xPx(0).toFixed(1)}" cy="42" r="4.5" fill="#2f7bff" stroke="#fff" stroke-width="2"/>
+      <text x="${W/2}" y="31" fill="#8d97a8" font-size="11" font-weight="600" text-anchor="middle">No gradient data on this 5 km stretch</text>`;
+    return;
+  }
+  // integrate elevation relative to x = -BACK, then shift so h(0) = 0
+  let h = 0, hAt0 = 0;
+  const pts = [];
+  for (const s of spans) {
+    const h0 = h, h1 = h + s.slope * (s.x1 - s.x0);
+    if (s.x0 <= 0 && s.x1 >= 0) hAt0 = h0 + s.slope * (0 - s.x0);
+    pts.push({ ...s, h0, h1 });
+    h = h1;
+  }
+  for (const p of pts) { p.h0 -= hAt0; p.h1 -= hAt0; }
+  const hEnd = pts.length ? pts[pts.length - 1].h1 : 0;
+  let lo = 0, hi = 0;
+  for (const p of pts) { lo = Math.min(lo, p.h0, p.h1); hi = Math.max(hi, p.h0, p.h1); }
+  const mid = (lo + hi) / 2, half = Math.max(8, (hi - lo) / 2 * 1.18);
+  lo = mid - half; hi = mid + half;
+  const yPx = v => PAD_T + (hi - v) / (hi - lo) * (H - PAD_T - PAD_B);
+  const baseY = H - PAD_B;
+  const netSign = Math.abs(hEnd) < 0.5 ? "0 m" : (hEnd > 0 ? "+" : "−") + Math.round(Math.abs(hEnd)) + " m";
+  netEl.textContent = `next 3 km: ${netSign}`;
+  const out = [];
+  // subtle km grid lines (-2, -1, 0, +1, +2, +3 km)
+  for (const km of [-2, -1, 0, 1, 2, 3]) {
+    const gx = xPx(km * 1000).toFixed(1);
+    const is0 = km === 0;
+    out.push(`<line x1="${gx}" y1="${PAD_T - 4}" x2="${gx}" y2="${baseY}" stroke="${is0 ? "rgba(47,123,255,.55)" : "rgba(255,255,255,.07)"}" stroke-width="${is0 ? 1.5 : 1}" ${is0 ? 'stroke-dasharray="3 2"' : ""}/>`);
+    const anchor = km === -2 ? "start" : km === 3 ? "end" : "middle";
+    const lbl = km === 0 ? "YOU" : (km > 0 ? "+" + km : km) + "k";
+    out.push(`<text x="${gx}" y="${H - 3}" fill="${is0 ? "#5ca0ff" : "#6f7a8e"}" font-size="9.5" font-weight="${is0 ? 800 : 700}" text-anchor="${anchor}">${lbl}</text>`);
+  }
+  // fill + coloured profile segments
+  let lastLblX = -99;
+  for (const p of pts) {
+    const x0 = xPx(p.x0), x1 = xPx(p.x1), y0 = yPx(p.h0), y1 = yPx(p.h1);
+    const col = p.gap ? "#4a5264" : p.r > 0 ? "#ff9f0a" : p.r < 0 ? "#30d158" : "#8e8e93";
+    const fill = p.gap ? "none" : p.r > 0 ? "rgba(255,159,10,.16)" : p.r < 0 ? "rgba(48,209,88,.15)" : "rgba(142,142,147,.10)";
+    if (fill !== "none") {
+      out.push(`<polygon points="${x0.toFixed(1)},${y0.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${baseY} ${x0.toFixed(1)},${baseY}" fill="${fill}"/>`);
+    }
+    const dash = p.gap ? 'stroke-dasharray="3 3"' : p.approx ? 'stroke-dasharray="5 3"' : "";
+    out.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${col}" stroke-width="${p.gap ? 1.5 : 2.6}" stroke-linecap="round" ${dash}/>`);
+    const wSeg = x1 - x0, cx = (x0 + x1) / 2;
+    if (!p.gap && wSeg >= 34 && cx - lastLblX >= 36) {
+      const txt = p.n ? `1:${p.n}` : p.level ? "LVL" : (p.r > 0 ? "▲" : "▼");
+      const ly = Math.max(10, Math.min(y0, y1) - 4);
+      out.push(`<text x="${cx.toFixed(1)}" y="${ly.toFixed(1)}" fill="${col}" font-size="9.5" font-weight="800" text-anchor="middle">${txt}</text>`);
+      lastLblX = cx;
+    }
+  }
+  // train marker at x = 0 (pointing right = direction of travel)
+  const ux = xPx(0), uy = yPx(0);
+  out.push(`<circle cx="${ux.toFixed(1)}" cy="${uy.toFixed(1)}" r="5" fill="#2f7bff" stroke="#fff" stroke-width="2"/>`);
+  out.push(`<polygon points="${(ux+7).toFixed(1)},${(uy-3.5).toFixed(1)} ${(ux+13).toFixed(1)},${uy.toFixed(1)} ${(ux+7).toFixed(1)},${(uy+3.5).toFixed(1)}" fill="#fff"/>`);
+  svg.innerHTML = out.join("");
+}
 // where a line section runs out, which section carries on (blended recordings are cut where they overlap)
 function linkAt(t, atEnd) {
   const key = atEnd ? "_linkE" : "_linkS";
@@ -876,7 +1023,7 @@ function update(ll, kmh) {
     $("nextNm").textContent = "—"; $("nextD").textContent = ""; $("nextT").textContent = "";
     $("bar").firstElementChild.style.width = "0";
     $("list").innerHTML = '<div class="empty">Not on a mapped line</div>'; $("behind").textContent = "";
-    lastTrack = null; lastProj = null; travelDir = ""; dimDots(); setRoadUI(null); return;
+    lastTrack = null; lastProj = null; travelDir = ""; dimDots(); setRoadUI(null); renderProfile(null, 0, 0); return;
   }
   // direction of travel along the recorded line
   if (lastTrack !== bt) dir = 0;
@@ -953,6 +1100,7 @@ function update(ll, kmh) {
     }
   }
   setRoadUI(pairUI);
+  renderProfile(bt, best.along, dir);
   // signals ahead: this section, then on into the section that carries on where this one ends (up to 2 more)
   const ahead = bt.sig.filter(s => mine(s) && !hide.has(s) && (s.along - best.along) * d > 3).map(s => ({ s, dist: (s.along - best.along) * d }));
   const feats = settings.showOther ? bt.feat.filter(f => (f.along - best.along) * d > 3 && (f.along - best.along) * d < 5000).map(s => ({ s, dist: (s.along - best.along) * d })) : [];
