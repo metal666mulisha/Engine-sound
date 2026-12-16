@@ -49,9 +49,10 @@
   #next .ds .t { font-size:13px; color:var(--dim); }
   #road { display:none; gap:8px; align-items:center; margin:0 0 8px; }
   #road .lab { font-size:11px; color:var(--dim); font-weight:700; letter-spacing:.1em; flex:none; }
-  #road button { flex:1; min-height:44px; border-radius:12px; border:2px solid var(--panel2); background:var(--panel2); color:var(--ink); font:800 15px/1.1 inherit; padding:4px 6px; }
-  #road button small { display:block; font-size:11px; font-weight:700; color:var(--dim); margin-top:2px; }
-  #road button.on { border-color:#ffd60a; background:rgba(255,214,10,.14); }
+  #road button { flex:1; min-height:46px; border-radius:12px; border:2px solid rgba(255,255,255,.18); background:#22283a; color:var(--fg); font:800 15px/1.15 inherit; padding:5px 6px; }
+  #road button small { display:block; font-size:11px; font-weight:700; color:#b4bfd2; margin-top:2px; }
+  #road button.on { border-color:#ffd60a; background:rgba(255,214,10,.20); color:#fff; }
+  #road button.on small { color:#ffe866; }
   #road button.guess { border-style:dashed; border-color:#ffd60a; }
   #bar { height:5px; background:var(--panel2); border-radius:3px; overflow:hidden; margin:0 0 6px; }
   #bar div { height:100%; width:0; background:linear-gradient(90deg,var(--app),var(--sig)); transition:width .6s; }
@@ -208,7 +209,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.9";
+const VERSION = "2.10";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -476,7 +477,7 @@ for (const [id, i] of [["roadA", 0], ["roadB", 1], ["roadC", 2]]) $(id).addEvent
 // location codes on the dual-line sections of the route maps (Hay Point to Wotonga, Coppabella to Ingsdon)
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
 // signals the 14/16/18 · 23/25/27 pattern doesn't cover, set from the route maps
-const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit" };
+const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
@@ -695,7 +696,7 @@ document.querySelectorAll(".sw").forEach(sw => {
   };
 });
 $("sheet").addEventListener("click", e => {
-  if (e.target.closest("#list")) return;
+  if (e.target.closest("#list, #road")) return;
   $("sheet").classList.toggle("compact"); store.set("compact", $("sheet").classList.contains("compact"));
 });
 if (store.get("compact", false)) $("sheet").classList.add("compact");
@@ -870,7 +871,7 @@ function update(ll, kmh) {
   }
   const kmEl = $("kmVal"), sub = $("kmSub"), tag = $("dirTag");
   if (best.d > 200) {
-    kmEl.innerHTML = "—"; kmEl.classList.remove("approx"); tag.style.display = "none";
+    kmEl.innerHTML = "—"; kmEl.classList.remove("approx"); tag.style.display = "none"; $("gradeTag").style.display = "none";
     sub.textContent = `Off mapped track · ${fmtD(best.d)} away`;
     $("nextNm").textContent = "—"; $("nextD").textContent = ""; $("nextT").textContent = "";
     $("bar").firstElementChild.style.width = "0";

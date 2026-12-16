@@ -1,13 +1,13 @@
 // ---- network.geojson -> rail.bin for the T-Display-S3 (same rules as the phone app) ----
 // Layout (little-endian, every field 4 bytes):
-//   header : "RSG1", version(2), nT, nP, nS, nK, nF, lat0, lon0, nG
-//   track  : p0, pn, len, linkE, linkEAlong, linkEDir, linkS, linkSAlong, linkSDir, s0, sn, k0, kn, f0, fn, spare  (16 fields)
+//   header : "RSG1", version(3), nT, nP, nS, nK, nF, lat0, lon0, nG
+//   track  : p0, pn, len, linkE, linkEAlong, linkEDir, linkS, linkSAlong, linkSDir, s0, sn, k0, kn, f0, fn, g0  (16 fields)
 //   point  : dlat, dlon, cum            (dlat/dlon relative to lat0/lon0)
-//   signal : name[8], along, facing, dirc, role, flags (1 approach, 2 adjacent, 16 branch + owner section+1 in bits 8+), pair, dlat, dlon
+//   signal : name[8], along, facing, dirc, role, flags (1 approach, 2 adjacent, 16 branch + owner section+1 in bits 8+), pair (next mate in pair/triple ring), dlat, dlon
 //   peg    : along, km
-//   feat   : along, kind
+//   feat   : along, kind, name[20]
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
@@ -81,28 +81,36 @@ function convert(gj) {
       S.push({ s, t, along: s.along, facing, dirc: si.dir === "U" ? 1 : si.dir === "D" ? 2 : 0, role: ROLE_CODE[si.role] || 0,
         flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
     }
-    // pairs: exactly two signals on one spot (dual line / main & loop)
+    // pairs (2 signals on one spot) and triples (3 signals with 3 distinct roles, e.g. Angle / Up / Down)
+    // linked as a circular ring via `pair`
     const mine = S.slice(t.s0);
     for (const a of mine) {
       if (a.pair >= 0) continue;
-      const mates = mine.filter(b => b !== a && hav(b.s.ll, a.s.ll) < 6);
-      if (mates.length === 1 && mates[0].pair < 0) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
+      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 6);
+      if (mates.length === 1) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
+      else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 6) {
+        const grp = [a, mates[0], mates[1]], roles = grp.map(x => x.role);
+        if (roles.every(Boolean) && new Set(roles).size === 3) {
+          const idx = grp.map(x => S.indexOf(x));
+          grp[0].pair = idx[1]; grp[1].pair = idx[2]; grp[2].pair = idx[0];
+        }
+      }
     }
     t.k0 = K.length;
     for (const k of t.km) { const v = typeof k.km === "number" ? k.km : parseFloat(k.name); if (isFinite(v)) K.push([k.along, v]); }
     t.f0 = Fe.length;
-    for (const f of t.feat) Fe.push([f.along, FEAT_CODE[f.kind] || 4]);
+    for (const f of t.feat) Fe.push([f.along, FEAT_CODE[f.kind] || 4, f.kind === "other" && f.name ? String(f.name).slice(0, 19) : ""]);
     t.g0 = G.length;
     for (const g of t.grades) G.push([t.idx, g.a0, g.a1, g.grade === "LEVEL" ? -1 : g.grade ? parseInt(g.grade.slice(3)) || 0 : 0, g.rise]);
     t.sn = S.length - t.s0; t.kn = K.length - t.k0; t.fn = Fe.length - t.f0;
   }
-  const HDR = 10 * 4, GR = 20, TR = 16 * 4, PT = 12, SG = 8 + 8 * 4, PG = 8, FT = 8;
+  const HDR = 10 * 4, GR = 20, TR = 16 * 4, PT = 12, SG = 8 + 8 * 4, PG = 8, FT = 28;
   const size = HDR + T.length * TR + P.length * PT + S.length * SG + K.length * PG + Fe.length * FT + G.length * GR;
   const buf = new ArrayBuffer(size), dv = new DataView(buf);
   let o = 0;
   const i32 = v => { dv.setInt32(o, v, true); o += 4; }, f32 = v => { dv.setFloat32(o, v, true); o += 4; };
   "RSG1".split("").forEach(c => { dv.setUint8(o++, c.charCodeAt(0)); });
-  i32(2); i32(T.length); i32(P.length); i32(S.length); i32(K.length); i32(Fe.length); f32(lat0); f32(lon0); i32(G.length);
+  i32(3); i32(T.length); i32(P.length); i32(S.length); i32(K.length); i32(Fe.length); f32(lat0); f32(lon0); i32(G.length);
   for (const t of T) {
     const lE = linkAt(t, true), lS = linkAt(t, false);
     i32(t.p0); i32(t.pts.length); f32(t.cum[t.cum.length - 1]);
@@ -118,7 +126,12 @@ function convert(gj) {
     f32(s.along); i32(s.facing); i32(s.dirc); i32(s.role); i32(s.flags); i32(s.pair); f32(s.s.ll[0] - lat0); f32(s.s.ll[1] - lon0);
   }
   for (const k of K) { f32(k[0]); f32(k[1]); }
-  for (const f of Fe) { f32(f[0]); i32(f[1]); }
+  for (const f of Fe) {
+    f32(f[0]); i32(f[1]);
+    const nm = f[2] || "";
+    for (let i = 0; i < 20; i++) dv.setUint8(o + i, i < nm.length ? nm.charCodeAt(i) & 0x7f : 0);
+    o += 20;
+  }
   for (const g of G) { i32(g[0]); f32(g[1]); f32(g[2]); i32(g[3]); i32(g[4]); }
   const len = T.reduce((a, t) => a + t.cum[t.cum.length - 1], 0);
   return { buf, stats: `${T.length} line sections · ${(len / 1000).toFixed(0)} km · ${S.length} signals · ${K.length} km pegs · ${G.length} gradient sections` };

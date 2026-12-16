@@ -19,8 +19,9 @@ static void pointAt(int t, float along, double& lat, double& lon) {
   const Pt* A = E.pt(T->p0 + i); const Pt* B = E.pt(T->p0 + i + 1); float s = B->cum - A->cum, u = s > 0 ? (along - A->cum) / s : 0;
   lat = E.header()->lat0 + A->dlat + u * (B->dlat - A->dlat); lon = E.header()->lon0 + A->dlon + u * (B->dlon - A->dlon);
 }
-static const char* nm(const Item& it) { static char b[64]; if (it.s) snprintf(b, 64, "%s(%s%s%s)", it.s->name, it.s->dirc==1?"U":it.s->dirc==2?"D":"?", it.s->role?" ":"", roleText(it.s->role)); else if (it.g) { char g[24]; gradeText(it.g, it.gs, g, 24); snprintf(b, 64, "Grade %s", g); } else if (it.f) snprintf(b, 64, "%s", featText(it.f->kind)); else return "-"; return b; }
+static const char* nm(const Item& it) { static char b[64]; if (it.s) snprintf(b, 64, "%s(%s%s%s)", it.s->name, it.s->dirc==1?"U":it.s->dirc==2?"D":"?", it.s->role?" ":"", roleText(it.s->role)); else if (it.g) { char g[24]; gradeText(it.g, it.gs, g, 24); snprintf(b, 64, "Grade %s", g); } else if (it.f) snprintf(b, 64, "%s", featText(it.f)); else return "-"; return b; }
 static void drive(const char* from, const char* to, float off, const char* label, int tapRoad = 0) {
+  E = Engine(); E.load(buf.data(), buf.size());
   int t = findTrackWith(from, to); if (t < 0) { printf("%s: no track\n", label); return; }
   float a = alongOf(t, from), b = alongOf(t, to), s = b > a ? 1 : -1; View v;
   for (int k = 0; k < 3; k++) { double la, lo; pointAt(t, a + s * (off + k * 40), la, lo); E.update(la, lo, 16, 0, false, v); }
@@ -28,7 +29,11 @@ static void drive(const char* from, const char* to, float off, const char* label
   char gb[24] = "-"; if (v.grade) gradeText(v.grade, v.gradeSign, gb, 24);
   printf("%-22s km %s%.3f %c [%s] | next %s %.0f m | ", label, v.kmApprox ? "~" : "", v.km, v.travel ? v.travel : '?', gb, nm(v.next), v.next.dist);
   for (int i = 0; i < v.nList; i++) printf("%s %.0f, ", nm(v.list[i]), v.list[i].dist);
-  if (v.pairA) printf("| ROAD %s/%s pick=%s%s", v.pairA->name, v.pairB->name, v.pick ? v.pick->name : "-", v.pickManual ? "(tap)" : "");
+  if (v.nRoad >= 2) {
+    printf("| ROAD ");
+    for (int i = 0; i < v.nRoad; i++) printf("%s%s", i ? "/" : "", v.roadGrp[i]->name);
+    printf(" pick=%s%s", v.pick ? v.pick->name : "-", v.pickManual ? "(tap)" : "");
+  }
   if (v.passed) printf("| passed %s", v.passed->name);
   printf("\n");
 }
@@ -47,6 +52,15 @@ int main(int argc, char** argv) {
   drive("Re14", "Re15", 1500, "Riverside Up");
   drive("Ng13", "Ng16", 300, "N Goonyella -> Ec");
   drive("Sc14", "Sc16", 100, "Suttor Ck Down");
+  drive("Bw14p", "Bw14", -1200, "Suttor-Leichhardt grd");
+  drive("Ca27", "Ca18", 800, "Coppabella Up 3-road");
+  drive("Ca27", "Ca18", 800, "  + tap x1 (Angle)", 1);
+  drive("Ca27", "Ca18", 800, "  + tap x2 (Up)", 2);
+  drive("Ca27", "Ca18", 800, "  + tap x3 (Down)", 3);
+  drive("Ca27", "Ca18", 800, "  + tap x4 (auto)", 4);
+  drive("Me13p", "Me13", 100, "Moorvale Up (Me/In)");
+  drive("In25", "Me25", 100, "Moorvale Down (Me25)");
+  drive("Lt17", "Lt39", 100, "Lake Vermont named");
   { // Mj23 (balloon exit) must not show on the main line, but must show coming out of the balloon
     const Header* h = E.header(); int tm = -1, tb = -1;
     for (int t = 0; t < h->nT; t++) { const Track* T = E.track(t); for (int i = 0; i < T->sn; i++) { if (!strcmp(E.sig(T->s0+i)->name, "Mj23")) tm = t; if (!strcmp(E.sig(T->s0+i)->name, "Mj24")) tb = t; } }

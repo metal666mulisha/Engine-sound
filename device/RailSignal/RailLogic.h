@@ -16,17 +16,26 @@ struct Track  { int32_t p0, pn; float len; int32_t lE; float lEAlong; int32_t lE
 struct Pt     { float dlat, dlon, cum; };
 struct Sig    { char name[8]; float along; int32_t facing, dirc, role, flags, pair; float dlat, dlon; };
 struct Peg    { float along, km; };
-struct Feat   { float along; int32_t kind; };
+struct Feat   { float along; int32_t kind; char name[20]; };
 struct Grade  { int32_t t; float a0, a1; int32_t n, rise; };   // n: 1 in n, 0 = no figure, -1 = level
 #pragma pack(pop)
 
-enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE, R_EXIT };
+enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE, R_EXIT, R_ANGLE };
 static const char* roleText(int r) {
   switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
-               case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; case R_EXIT: return "balloon exit"; default: return ""; }
+               case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; case R_EXIT: return "balloon exit";
+               case R_ANGLE: return "Angle"; default: return ""; }
+}
+inline const char* roleShort(int r) {
+  switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
+               case R_UPLINE: return "Up"; case R_DOWNLINE: return "Dn"; case R_EXIT: return "exit";
+               case R_ANGLE: return "Ang"; default: return ""; }
 }
 static const char* featText(int k) {
   switch (k) { case 1: return "Station prot. magnet"; case 2: return "Neutral section"; case 3: return "Protected LX"; default: return "Marker"; }
+}
+static const char* featText(const Feat* f) {
+  return (f && f->kind == 4 && f->name[0]) ? f->name : featText(f ? f->kind : 0);
 }
 
 struct Item { const Sig* s = nullptr; const Feat* f = nullptr; float dist = 0; const Grade* g = nullptr; int gs = 0; };
@@ -46,7 +55,7 @@ struct View {
   char travel = 0;            // 'U' / 'D' / 0
   Item next; Item list[5]; int nList = 0;
   const Sig* passed = nullptr; float passedDist = 0;
-  const Sig* pairA = nullptr; const Sig* pairB = nullptr; const Sig* pick = nullptr; bool pickManual = false;
+  const Sig* roadGrp[3] = {}; int nRoad = 0; const Sig* pick = nullptr; bool pickManual = false;
   float speed = 0;            // m/s
   const Grade* grade = nullptr; int gradeSign = 0;
 };
@@ -59,7 +68,7 @@ class Engine {
     ok = false;
     if (size < sizeof(Header)) return false;
     h = (const Header*)data;
-    if (memcmp(h->magic, "RSG1", 4) != 0 || h->version != 2) return false;
+    if (memcmp(h->magic, "RSG1", 4) != 0 || h->version != 3) return false;
     size_t need = sizeof(Header) + h->nT * sizeof(Track) + h->nP * sizeof(Pt) + h->nS * sizeof(Sig) + h->nK * sizeof(Peg) + h->nF * sizeof(Feat) + h->nG * sizeof(Grade);
     if (need != size) return false;
     const uint8_t* p = data + sizeof(Header);
@@ -110,24 +119,47 @@ class Engine {
     if (!dir) return;
 
     const Track& t = T[bt];
-    // road pairs near you: decide which of each pair to hide
+    // road pairs & triples near you: decide which of each group to hide
     hiddenN = 0;
     char travel = travelLabel(t, ba);
     bool firstPair = true;
     for (int i = 0; i < t.sn; i++) {
       const Sig* a = &S[t.s0 + i]; if (a->pair < 0) continue;
-      const Sig* b = &S[a->pair]; if (b < a) continue;
-      const float x = (a->along - ba) * dir;
-      if (x < -4000 || x > 2500 || !visible(a) || !visible(b)) continue;
-      const Sig* pick = nullptr; bool manual = false;
-      if (manualRole && a->role != b->role) { pick = a->role == manualRole ? a : b->role == manualRole ? b : nullptr; manual = pick; }
-      if (!pick && manualSig && (manualSig == a || manualSig == b)) { pick = manualSig; manual = true; }
-      if (!pick && travel && a->role != b->role) {
-        const int want = travel == 'U' ? R_UPLINE : R_DOWNLINE;
-        pick = a->role == want ? a : b->role == want ? b : nullptr;
+      const Sig* grp[3] = { a, nullptr, nullptr }; int ng = 1;
+      int curIdx = a->pair; bool smallest = true;
+      while (curIdx >= 0 && curIdx < h->nS && &S[curIdx] != a && ng < 3) {
+        const Sig* m = &S[curIdx];
+        if (m < a) { smallest = false; break; }
+        grp[ng++] = m; curIdx = m->pair;
       }
-      if (pick && hiddenN < 16) hidden[hiddenN++] = pick == a ? b : a;
-      if (x > 3 && firstPair) { firstPair = false; v.pairA = a; v.pairB = b; v.pick = pick; v.pickManual = manual; }
+      if (!smallest || ng < 2) continue;
+      const Sig* vis[3]; int nv = 0;
+      for (int k = 0; k < ng; k++) if (visible(grp[k])) vis[nv++] = grp[k];
+      if (nv < 2) continue;
+      const float x = (vis[0]->along - ba) * dir;
+      if (x < -4000 || x > 2500) continue;
+      if (nv == 3) {
+        auto ord = [](int r) { return r == R_ANGLE ? 0 : r == R_UPLINE ? 1 : r == R_DOWNLINE ? 2 : 3; };
+        for (int p = 0; p < 2; p++) for (int q = p + 1; q < 3; q++) if (ord(vis[q]->role) < ord(vis[p]->role)) { const Sig* tmp = vis[p]; vis[p] = vis[q]; vis[q] = tmp; }
+      }
+      bool distinct = true;
+      for (int p = 0; p < nv; p++) {
+        if (!vis[p]->role) distinct = false;
+        for (int q = p + 1; q < nv; q++) if (vis[p]->role == vis[q]->role) distinct = false;
+      }
+      const Sig* pick = nullptr; bool manual = false;
+      if (manualRole && distinct) { for (int k = 0; k < nv; k++) if (vis[k]->role == manualRole) { pick = vis[k]; manual = true; break; } }
+      if (!pick && manualSig) { for (int k = 0; k < nv; k++) if (vis[k] == manualSig) { pick = vis[k]; manual = true; break; } }
+      if (!pick && travel && distinct) {
+        const int want = travel == 'U' ? R_UPLINE : R_DOWNLINE;
+        for (int k = 0; k < nv; k++) if (vis[k]->role == want) { pick = vis[k]; break; }
+      }
+      if (pick) { for (int k = 0; k < nv; k++) if (vis[k] != pick && hiddenN < 16) hidden[hiddenN++] = vis[k]; }
+      if (x > 3 && firstPair) {
+        firstPair = false; v.nRoad = nv;
+        for (int k = 0; k < nv; k++) v.roadGrp[k] = vis[k];
+        v.pick = pick; v.pickManual = manual;
+      }
     }
     // signals ahead: this section, then on into the section that carries on (up to 2 more, 20 km)
     Item ahead[24]; int na = 0; Item feats[12]; int nf = 0;
@@ -189,14 +221,24 @@ class Engine {
     v.travel = travel;
   }
 
-  // left button: auto -> first of pair -> second of pair -> auto
+  // left button: auto -> road 1 -> road 2 (-> road 3) -> auto
   void cycleRoad(const View& v) {
-    if (!v.pairA) return;
-    const Sig* a = v.pairA; const Sig* b = v.pairB;
+    if (v.nRoad < 2) return;
     const Sig* now = v.pickManual ? v.pick : nullptr;
-    const Sig* nextPick = !now ? a : now == a ? b : nullptr;
+    int curIdx = -1;
+    for (int i = 0; i < v.nRoad; i++) if (v.roadGrp[i] == now) curIdx = i;
+    const Sig* nextPick = (curIdx + 1 < v.nRoad) ? v.roadGrp[curIdx + 1] : nullptr;
     manualRole = 0; manualSig = nullptr;
-    if (nextPick) { if (a->role != b->role && nextPick->role) manualRole = nextPick->role; else manualSig = nextPick; manualOdo = odo; }
+    if (nextPick) {
+      bool distinct = true;
+      for (int p = 0; p < v.nRoad; p++) {
+        if (!v.roadGrp[p]->role) distinct = false;
+        for (int q = p + 1; q < v.nRoad; q++) if (v.roadGrp[p]->role == v.roadGrp[q]->role) distinct = false;
+      }
+      if (distinct && nextPick->role) manualRole = nextPick->role;
+      else manualSig = nextPick;
+      manualOdo = odo;
+    }
   }
 
   // for the track drawing: which signals to show

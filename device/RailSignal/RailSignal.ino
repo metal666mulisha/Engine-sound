@@ -19,7 +19,7 @@
 #include "Board.h"
 #include "webpage.h"
 
-#define FW_VERSION "1.2"
+#define FW_VERSION "1.3"
 
 // ---------------- pins (T-Display-S3) ----------------
 static const int PIN_POWER_ON = 15, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;
@@ -274,19 +274,21 @@ static void drawMain() {
     spr.setTextColor(COL_DIM); spr.setTextDatum(textdatum_t::top_left); spr.setFont(&fonts::FreeSansBold12pt7b);
     spr.drawString(view.onTrack && view.dir ? "None mapped ahead" : "Next signal", 10, 84);
   }
-  // road pair or the next two items
+  // road pair / triple or the next two items
   spr.setTextDatum(textdatum_t::top_left); spr.setFont(&fonts::Font2);
-  if (view.pairA && view.onTrack) {
-    const rail::Sig* a = view.pairA; const rail::Sig* b = view.pairB;
+  if (view.nRoad >= 2 && view.onTrack) {
     spr.setTextColor(COL_DIM); spr.drawString("ROAD", 6, 140);
-    for (int i = 0; i < 2; i++) {
-      const rail::Sig* s = i ? b : a; int x = 48 + i * 134;
+    const int n = view.nRoad > 3 ? 3 : view.nRoad;
+    const int bw = n == 3 ? 86 : 128, step = n == 3 ? 90 : 134;
+    for (int i = 0; i < n; i++) {
+      const rail::Sig* s = view.roadGrp[i]; int x = 48 + i * step;
       bool on = view.pick == s;
-      spr.fillRoundRect(x, 136, 128, 28, 6, on ? C(70, 60, 0) : COL_PANEL);
-      if (on) spr.drawRoundRect(x, 136, 128, 28, 6, view.pickManual ? C(255, 214, 10) : C(160, 140, 40));
+      spr.fillRoundRect(x, 136, bw, 28, 6, on ? C(70, 60, 0) : COL_PANEL);
+      if (on) spr.drawRoundRect(x, 136, bw, 28, 6, view.pickManual ? C(255, 214, 10) : C(160, 140, 40));
       spr.setTextColor(on ? COL_INK : COL_DIM);
-      String lab = String(s->name) + " " + rail::roleText(s->role);
-      spr.drawString(lab, x + 6, 142);
+      const char* rl = n == 3 ? rail::roleShort(s->role) : rail::roleText(s->role);
+      String lab = *rl ? String(s->name) + " " + rl : String(s->name);
+      spr.drawString(lab, x + 5, 142);
     }
   } else {
     for (int i = 0; i < 2 && i < view.nList; i++) {
@@ -294,7 +296,7 @@ static void drawMain() {
       uint16_t c = it.g ? (it.gs > 0 ? C(255, 159, 10) : it.gs < 0 ? C(48, 209, 88) : COL_DIM) : it.s ? sigCol(it.s) : it.f->kind == 1 ? COL_SP : it.f->kind == 2 ? COL_N : it.f->kind == 3 ? COL_LX : COL_DIM;
       spr.fillCircle(11, y + 7, 4, c);
       spr.setTextColor(COL_INK); char gb[24] = ""; if (it.g) { strcpy(gb, "Grade "); rail::gradeText(it.g, it.gs, gb + 6, 18); }
-      spr.drawString(it.g ? String(gb) : it.s ? String(it.s->name) : String(rail::featText(it.f->kind)), 22, y);
+      spr.drawString(it.g ? String(gb) : it.s ? String(it.s->name) : String(rail::featText(it.f)), 22, y);
       if (it.s) { spr.setTextColor(c); spr.drawString(sigTag(it.s), 82, y); }
       spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK); spr.drawString(fmtD(it.dist), W - 6, y);
       spr.setTextColor(COL_DIM); spr.drawString(fmtT(it.dist), W - 80, y); spr.setTextDatum(textdatum_t::top_left);
@@ -445,7 +447,7 @@ void setup() {
   brightIdx = prefs.getInt("bright", 2); page = prefs.getInt("page", 0) % PAGES; eng.allSigs = prefs.getBool("all", false);
   lcd.setBrightness(BRIGHT[brightIdx]);
   if (!LittleFS.begin(true, "/littlefs", 10, "ffat")) toast("Storage error");
-  if (!loadRail()) toast(LittleFS.exists("/rail.bin") ? "Network file unreadable" : "No network loaded", 3000);
+  if (!loadRail()) toast(LittleFS.exists("/rail.bin") ? "Re-upload network via Wi-Fi" : "No network loaded", 3000);
   Serial1.begin(BAUDS[0], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX); baudSince = millis();
   for (int i = 0; i < 8; i++) Serial1.write(0xFF);                 // any bytes wake the GPS from backup mode
 }
@@ -462,8 +464,8 @@ void loop() {
   if (r == EV_LONG) { if (wifiOn) { stopWifi(); toast("Wi-Fi off"); } else { startWifi(); toast("Wi-Fi on - see status page", 2500); page = 2; } }
   if (l == EV_SHORT) {
     if (page == 2) { brightIdx = (brightIdx + 1) % 4; lcd.setBrightness(BRIGHT[brightIdx]); prefs.putInt("bright", brightIdx); }
-    else if (view.pairA) { eng.cycleRoad(view); if (gps.valid) eng.update(gps.lat, gps.lon, gps.speed, gps.course, gps.courseOk, view);
-                           toast(view.pick ? String("Road: ") + view.pick->name + (view.pickManual ? "" : " (auto)") : String("Road: auto")); }
+    else if (view.nRoad >= 2) { eng.cycleRoad(view); if (gps.valid) eng.update(gps.lat, gps.lon, gps.speed, gps.course, gps.courseOk, view);
+                                toast(view.pick ? String("Road: ") + view.pick->name + (view.pickManual ? "" : " (auto)") : String("Road: auto")); }
   }
   if (l == EV_LONG) { eng.allSigs = !eng.allSigs; prefs.putBool("all", eng.allSigs); toast(eng.allSigs ? "All signals" : "Signals for my direction");
                       if (gps.valid) eng.update(gps.lat, gps.lon, gps.speed, gps.course, gps.courseOk, view); }
