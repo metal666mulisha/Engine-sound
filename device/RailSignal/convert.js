@@ -1,6 +1,6 @@
 // ---- copied from the Rail Map app (tools/make_device_page.py) ----
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
-const COL = { up: '', down: '', unk: '' };
+const COL = { up: '', down: '', unk: '', shunt: '' };
 let tracks = [], points = [], gradeFeats = [];
 function hav(a, b) {
   const dl = rad(b[0] - a[0]), dn = rad(b[1] - a[1]);
@@ -73,9 +73,9 @@ function mergeLines(raw) {
   return out;
 }
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
-const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop" };
+const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop", WT55: "Angle", WT56: "main line", LT26: "balloon exit", LT24: "loop" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
-const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT51":"D","MI42":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
+const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT39":"D","LT51":"D","MI42":"D","MO55":"D","MO56":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
   const m = /^([A-Za-z]{2})(\d+)/.exec(p.name || ""); if (!m) return { dir: "", role: "", col: COL.unk };
   const loc = m[1].toUpperCase(), n = +m[2];
@@ -83,9 +83,10 @@ function sigInfo(p) {
   // Newlands line (Abbot Point - North Goonyella maps): numbering runs the other way, 13-20 are Down
   if ((FLIP.has(loc) || (loc === "NG" && ((n >= 15 && n <= 20) || n === 27))) && n <= 29) dir = dir === "U" ? "D" : dir === "D" ? "U" : dir;
   // dual-line sections (route maps label an Up line and a Down line): no main/loop, say which line instead
-  const role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : p.line === "angle" ? "Angle" : ROLE_OF[loc + n] ? ROLE_OF[loc + n] : DUAL.has(loc) ? "" :
+  let role = p.line === "up" ? "Up line" : p.line === "down" ? "Down line" : p.line === "angle" ? "Angle" : ROLE_OF[loc + n] ? ROLE_OF[loc + n] : DUAL.has(loc) ? "" :
     ({ 14: "home", 16: "main line", 18: "loop", 27: "home", 25: "main line", 23: "loop" }[n] || "");
-  const col = dir === "U" ? COL.up : dir === "D" ? COL.down : COL.unk;
+  if (p.shunt && !role) role = "shunt";
+  const col = p.shunt ? (COL.shunt || COL.unk) : dir === "U" ? COL.up : dir === "D" ? COL.down : COL.unk;
   const words = [dir === "U" ? "Up" : dir === "D" ? "Down" : "Direction unknown", p.approach ? (role ? "approach to " + role : "approach") : role].filter(Boolean);
   return { dir, role, col, tag: (dir === "U" ? "UP" : dir === "D" ? "DOWN" : "?") + (role ? " · " + (p.approach ? "appr " : "") + role.replace(" line", role.startsWith("Up") || role.startsWith("Down") ? " line" : "") : p.approach ? " · appr" : ""), text: words.join(" · ") };
 }
@@ -104,24 +105,77 @@ function linkAt(t, atEnd) {
   }
   return (t[key] = best);
 }
-function fwdAt(t, along) {
+function fwdAt(t, along, hopped) {
   const near = (t.facing || []).slice().sort((a, b) => Math.abs(a.along - along) - Math.abs(b.along - along)).slice(0, 3);
+  if (!near.length) {
+    if (hopped) return "";
+    const L = t.cum[t.cum.length - 1];
+    for (const atEnd of (along > L / 2 ? [true, false] : [false, true])) {
+      const ln = linkAt(t, atEnd);
+      if (!ln) continue;
+      const f = fwdAt(ln.t, ln.along, true);
+      if (f) { const s = atEnd ? ln.dir : -ln.dir; return s > 0 ? f : f === "U" ? "D" : "U"; }
+    }
+    return "";
+  }
   if (near[0] && Math.abs(near[0].along - along) < 60) return sigInfo(near[0]).dir; // right at a signal you logged
   const v = near.reduce((s, q) => s + (sigInfo(q).dir === "U" ? 1 : -1), 0);
   return v > 0 ? "U" : v < 0 ? "D" : "";
 }
 function attachGrades(t) {
-  const out = [];
-  for (const g of gradeFeats) {
+  const STEP = 30, MAXD = 40, PAD = 0.001, out = [];
+  let minLa = 90, maxLa = -90, minLo = 180, maxLo = -180;
+  for (const p of t.pts) {
+    if (p[0] < minLa) minLa = p[0]; if (p[0] > maxLa) maxLa = p[0];
+    if (p[1] < minLo) minLo = p[1]; if (p[1] > maxLo) maxLo = p[1];
+  }
+  minLa -= PAD; maxLa += PAD; minLo -= PAD; maxLo += PAD;
+  const ordered = gradeFeats.slice().sort((a, b) => (b.route === t.route) - (a.route === t.route));
+  const addSpan = (a0, a1, grade, rise, checked) => {
+    let segs = [[a0, a1]];
+    for (const o of out) {
+      const next = [];
+      for (const [s0, s1] of segs) {
+        if (s1 <= o.a0 || s0 >= o.a1) { next.push([s0, s1]); continue; }
+        if (s0 < o.a0) next.push([s0, o.a0]);
+        if (s1 > o.a1) next.push([o.a1, s1]);
+      }
+      segs = next;
+    }
+    for (const [s0, s1] of segs) {
+      if (s1 - s0 >= 35) out.push({ a0: s0, a1: s1, grade, rise, checked });
+    }
+  };
+  for (const g of ordered) {
     if (g.pts.length < 2) continue;
-    const p0 = project(t, g.pts[0]), p1 = project(t, g.pts[g.pts.length - 1]);
-    if (p0.d > 40 || p1.d > 40) continue;
-    let len = 0; for (let i = 1; i < g.pts.length; i++) len += hav(g.pts[i - 1], g.pts[i]);
-    if (Math.abs(p1.along - p0.along) < 0.6 * len) continue;
-    if (project(t, g.pts[g.pts.length >> 1]).d > 40) continue;
-    const a0 = Math.min(p0.along, p1.along), a1 = Math.max(p0.along, p1.along);
-    if (out.some(o => Math.min(a1, o.a1) - Math.max(a0, o.a0) > 0.3 * (a1 - a0))) continue;
-    out.push({ a0, a1, grade: g.grade || "", rise: (g.rise || 0) * Math.sign(p1.along - p0.along), checked: !!g.checked });
+    let gMinLa = 90, gMaxLa = -90, gMinLo = 180, gMaxLo = -180;
+    for (const p of g.pts) {
+      if (p[0] < gMinLa) gMinLa = p[0]; if (p[0] > gMaxLa) gMaxLa = p[0];
+      if (p[1] < gMinLo) gMinLo = p[1]; if (p[1] > gMaxLo) gMaxLo = p[1];
+    }
+    if (gMaxLa < minLa || gMinLa > maxLa || gMaxLo < minLo || gMinLo > maxLo) continue;
+    const samples = [g.pts[0]];
+    for (let i = 1; i < g.pts.length; i++) {
+      const a = g.pts[i - 1], b = g.pts[i], n = Math.max(1, Math.ceil(hav(a, b) / STEP));
+      for (let k = 1; k <= n; k++) samples.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    }
+    const pr = samples.map(pt => (pt[0] < minLa || pt[0] > maxLa || pt[1] < minLo || pt[1] > maxLo) ? { d: 999, along: 0 } : project(t, pt));
+    let i = 0;
+    while (i < pr.length) {
+      if (pr[i].d > MAXD) { i++; continue; }
+      let j = i;
+      while (j + 1 < pr.length && pr[j + 1].d <= MAXD) j++;
+      if (j > i) {
+        let runLen = 0;
+        for (let k = i + 1; k <= j; k++) runLen += hav(samples[k - 1], samples[k]);
+        const da = pr[j].along - pr[i].along;
+        if (Math.abs(da) >= 35 && Math.abs(da) >= 0.55 * runLen) {
+          addSpan(Math.min(pr[i].along, pr[j].along), Math.max(pr[i].along, pr[j].along),
+                  g.grade || "", (g.rise || 0) * Math.sign(da), !!g.checked);
+        }
+      }
+      i = j + 1;
+    }
   }
   return out.sort((a, b) => a.a0 - b.a0);
 }
@@ -134,7 +188,8 @@ function attachGrades(t) {
 //   peg    : along, km
 //   feat   : along, kind, name[20]
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7, "shunt": 8 };
+const ROLE_RANK = { "Up line": 1, "main line": 2, "balloon exit": 2, "home": 3, "Angle": 4, "Down line": 5, "loop": 6, "shunt": 7 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
@@ -200,22 +255,23 @@ function convert(gj) {
   for (const t of tracks) {
     t.p0 = P.length; for (let i = 0; i < t.pts.length; i++) P.push([t.pts[i][0] - lat0, t.pts[i][1] - lon0, t.cum[i]]);
     t.s0 = S.length;
-    for (const s of t.sig) {
+    const sortedSig = t.sig.slice().sort((a, b) => Math.abs(a.along - b.along) > 1 ? a.along - b.along : (ROLE_RANK[sigInfo(a).role] || 9) - (ROLE_RANK[sigInfo(b).role] || 9));
+    for (const s of sortedSig) {
       let facing;
       if (s.route === t.route && typeof s.flag === "boolean") facing = s.flag ? -1 : 1;
       else { const sd = sigInfo(s).dir, f = fwdAt(t, s.along); facing = !sd || !f ? 0 : sd === f ? 1 : -1; }
       const si = sigInfo(s);
       S.push({ s, t, along: s.along, facing, dirc: si.dir === "U" ? 1 : si.dir === "D" ? 2 : 0, role: ROLE_CODE[si.role] || 0,
-        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
+        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.shunt ? 4 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
     }
     // pairs (2 signals on one spot) and triples (3 signals with 3 distinct roles, e.g. Angle / Up / Down)
     // linked as a circular ring via `pair`
     const mine = S.slice(t.s0);
     for (const a of mine) {
       if (a.pair >= 0) continue;
-      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 6);
+      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
       if (mates.length === 1) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
-      else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 6) {
+      else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 15) {
         const grp = [a, mates[0], mates[1]], roles = grp.map(x => x.role);
         if (roles.every(Boolean) && new Set(roles).size === 3) {
           const idx = grp.map(x => S.indexOf(x));

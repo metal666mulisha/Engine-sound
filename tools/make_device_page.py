@@ -23,7 +23,7 @@ def grab_line(prefix):
 parts = [
     "// ---- copied from the Rail Map app (tools/make_device_page.py) ----",
     "const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;",
-    "const COL = { up: '', down: '', unk: '' };",
+    "const COL = { up: '', down: '', unk: '', shunt: '' };",
     "let tracks = [], points = [], gradeFeats = [];",
     grab_func("hav"), grab_func("project"), grab_func("pointAt"), grab_func("mergeLines"),
     grab_line("const DUAL ="), grab_line("const ROLE_OF ="), grab_line("const FLIP ="), grab_line("const DIR30 ="),

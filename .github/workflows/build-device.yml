@@ -2,7 +2,7 @@ name: Build Rail Signal firmware (T-Display-S3)
 
 on:
   push:
-    paths: ["device/**", ".github/workflows/build-device.yml"]
+    paths: ["device/**", "tools/make_device_page.py", ".github/workflows/build-device.yml"]
   workflow_dispatch:
 
 jobs:
@@ -10,9 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test the track logic on the PC first
+      - name: Verify converter matches app code & test track logic on PC
         run: |
-          g++ -O2 -std=c++17 -o device/test/sim device/test/sim.cpp
+          python3 tools/make_device_page.py
+          git diff --exit-code device/RailSignal/convert.js device/RailSignal/webpage.h
+          g++ -O2 -std=c++17 -Wall -Wextra -o /tmp/rail_sim device/test/sim.cpp
+          /tmp/rail_sim
       - uses: arduino/setup-arduino-cli@v2
       - name: Install ESP32 core and LovyanGFX
         run: |

@@ -1,4 +1,10 @@
 build/
 .gradle/
 local.properties
+out/
 *.geojson
+*.geojson.*
+rail.bin
+*.gpx
+*.kml
+*.pdf

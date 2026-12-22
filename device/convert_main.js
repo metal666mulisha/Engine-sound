@@ -7,7 +7,8 @@
 //   peg    : along, km
 //   feat   : along, kind, name[20]
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7, "shunt": 8 };
+const ROLE_RANK = { "Up line": 1, "main line": 2, "balloon exit": 2, "home": 3, "Angle": 4, "Down line": 5, "loop": 6, "shunt": 7 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
@@ -73,22 +74,23 @@ function convert(gj) {
   for (const t of tracks) {
     t.p0 = P.length; for (let i = 0; i < t.pts.length; i++) P.push([t.pts[i][0] - lat0, t.pts[i][1] - lon0, t.cum[i]]);
     t.s0 = S.length;
-    for (const s of t.sig) {
+    const sortedSig = t.sig.slice().sort((a, b) => Math.abs(a.along - b.along) > 1 ? a.along - b.along : (ROLE_RANK[sigInfo(a).role] || 9) - (ROLE_RANK[sigInfo(b).role] || 9));
+    for (const s of sortedSig) {
       let facing;
       if (s.route === t.route && typeof s.flag === "boolean") facing = s.flag ? -1 : 1;
       else { const sd = sigInfo(s).dir, f = fwdAt(t, s.along); facing = !sd || !f ? 0 : sd === f ? 1 : -1; }
       const si = sigInfo(s);
       S.push({ s, t, along: s.along, facing, dirc: si.dir === "U" ? 1 : si.dir === "D" ? 2 : 0, role: ROLE_CODE[si.role] || 0,
-        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
+        flags: (s.approach ? 1 : 0) | (s.adjacent ? 2 : 0) | (s.shunt ? 4 : 0) | (s.branch ? 16 | ((ownerOf(s) + 1) << 8) : 0), pair: -1 });
     }
     // pairs (2 signals on one spot) and triples (3 signals with 3 distinct roles, e.g. Angle / Up / Down)
     // linked as a circular ring via `pair`
     const mine = S.slice(t.s0);
     for (const a of mine) {
       if (a.pair >= 0) continue;
-      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 6);
+      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
       if (mates.length === 1) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
-      else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 6) {
+      else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 15) {
         const grp = [a, mates[0], mates[1]], roles = grp.map(x => x.role);
         if (roles.every(Boolean) && new Set(roles).size === 3) {
           const idx = grp.map(x => S.indexOf(x));

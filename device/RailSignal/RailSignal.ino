@@ -1,4 +1,5 @@
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_sleep.h"
 // Rail Signal for the LILYGO T-Display-S3 (ESP32-S3, 1.9" 170x320)
 // Shows km, next signal and what's ahead from your Rail Map network, using a GPS module.
@@ -19,10 +20,10 @@
 #include "Board.h"
 #include "webpage.h"
 
-#define FW_VERSION "1.3"
+#define FW_VERSION "1.4"
 
 // ---------------- pins (T-Display-S3) ----------------
-static const int PIN_POWER_ON = 15, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;
+static const int PIN_POWER_ON = 15, PIN_LCD_BL = 38, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;
 static const int PIN_GPS_RX = 44, PIN_GPS_TX = 43;   // board RX <- GPS TX
 
 // ---------------- display ----------------
@@ -39,7 +40,7 @@ class LGFX : public lgfx::LGFX_Device {
       c.panel_width = 170; c.panel_height = 320; c.offset_x = 35; c.offset_y = 0; c.offset_rotation = 0;
       c.readable = false; c.invert = true; c.rgb_order = false; c.dlen_16bit = false; c.bus_shared = false;
       _panel.config(c); }
-    { auto c = _light.config(); c.pin_bl = 38; c.invert = false; c.freq = 22000; c.pwm_channel = 7; _light.config(c); _panel.setLight(&_light); }
+    { auto c = _light.config(); c.pin_bl = PIN_LCD_BL; c.invert = false; c.freq = 22000; c.pwm_channel = 7; _light.config(c); _panel.setLight(&_light); }
     setPanel(&_panel);
   }
 };
@@ -70,7 +71,7 @@ static bool loadRail() {
 // ---------------- GPS (NMEA RMC + GGA) ----------------
 struct Gps { bool valid = false; double lat = 0, lon = 0; float speed = 0, course = 0; bool courseOk = false; int sats = 0; float hdop = 99; uint32_t lastFix = 0, lastSentence = 0; } gps;
 static char nmea[100]; static int nlen = 0;
-static const long BAUDS[] = { 9600, 38400, 115200 }; static int baudIdx = 0; static uint32_t baudSince = 0;
+static const long BAUDS[] = { 9600, 38400, 115200 }; static int baudIdx = 0; static uint32_t baudSince = 0; static bool baudLocked = false;
 
 static double nmeaDeg(const char* s, const char* hemi) {
   if (!*s) return NAN;
@@ -92,10 +93,12 @@ static bool newFix = false;
 static void handleSentence(char* s) {
   if (!nmeaChecksum(s)) return;
   gps.lastSentence = millis();
+  if (!baudLocked) { baudLocked = true; if (prefs.getInt("baud", -1) != baudIdx) prefs.putInt("baud", baudIdx); }
   char* f[20]; int n = splitFields(s, f, 20);
+  if (strlen(f[0]) < 6 || f[0][0] != '$') return;
   const char* id = f[0] + 3;
   if (!strncmp(id, "RMC", 3) && n > 9) {
-    if (f[2][0] != 'A') { gps.valid = false; return; }
+    if (f[2][0] != 'A') return;   // let the 5 s timeout in loop() clear view cleanly if fix stays lost
     double la = nmeaDeg(f[3], f[4]), lo = nmeaDeg(f[5], f[6]);
     if (isnan(la) || isnan(lo)) return;
     gps.lat = la; gps.lon = lo; gps.speed = atof(f[7]) * 0.514444f;
@@ -114,6 +117,7 @@ static void pollGps() {
   }
   // no valid sentences? try the next common baud rate
   if (millis() - gps.lastSentence > 4000 && millis() - baudSince > 4000) {
+    baudLocked = false;
     baudIdx = (baudIdx + 1) % 3; Serial1.updateBaudRate(BAUDS[baudIdx]); baudSince = millis();
   }
 }
@@ -174,10 +178,13 @@ static String fmtT(float m) {
   float s = m / view.speed; if (s > 5999) return "";
   char b[12]; snprintf(b, 12, "%d:%02d", (int)s / 60, (int)s % 60); return b;
 }
-static uint16_t sigCol(const rail::Sig* s) { return s->dirc == 1 ? COL_UP : s->dirc == 2 ? COL_DOWN : COL_UNK; }
-static String sigTag(const rail::Sig* s) {
+static uint16_t sigCol(const rail::Sig* s) {
+  if ((s->flags & 4) || s->role == rail::R_SHUNT) return COL_N;
+  return s->dirc == 1 ? COL_UP : s->dirc == 2 ? COL_DOWN : COL_UNK;
+}
+static String sigTag(const rail::Sig* s, bool compact = false) {
   String t = s->dirc == 1 ? "UP" : s->dirc == 2 ? "DOWN" : "?";
-  const char* r = rail::roleText(s->role);
+  const char* r = compact ? rail::roleShort(s->role) : rail::roleText(s->role);
   if (s->flags & 1) t += *r ? String(" appr ") + r : String(" appr"); else if (*r) t += String(" ") + r;
   return t;
 }
@@ -219,15 +226,15 @@ static void drawHeader() {
   spr.setTextColor(COL_KM);
   spr.setFont(&fonts::Font7); spr.setTextDatum(textdatum_t::top_left);
   char kb[16];
-  if (view.onTrack && view.kmOk) snprintf(kb, 16, "%.3f", view.km); else strcpy(kb, "---.---");
+  if (gps.valid && view.onTrack && view.kmOk) snprintf(kb, 16, "%.3f", view.km); else strcpy(kb, "---.---");
   spr.setTextSize(0.75f); spr.drawString(kb, 6, 4); spr.setTextSize(1);
   int kw = (int)(spr.textWidth(kb) * 0.75f);
   spr.setFont(&fonts::FreeSansBold9pt7b); spr.drawString(view.kmApprox ? "km~" : "km", 12 + kw, 24);
   spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK);
   spr.setFont(&fonts::FreeSansBold18pt7b);
-  spr.drawString(String((int)roundf(view.speed * 3.6f)), W - 6, 2);
+  spr.drawString(gps.valid ? String((int)roundf(view.speed * 3.6f)) : String("--"), W - 6, 2);
   drawBattery(196, 6);
-  spr.setFont(&fonts::FreeSansBold18pt7b); spr.setTextDatum(textdatum_t::top_right);
+  spr.setTextDatum(textdatum_t::top_right);
   spr.setFont(&fonts::Font2); spr.setTextColor(COL_DIM); spr.drawString("km/h", W - 6, 30);
   uint16_t gc = !gps.valid ? COL_BAD : gps.hdop > 2.5f ? C(255, 214, 10) : COL_OK;
   spr.fillCircle(W - 60, 37, 4, gc);
@@ -239,13 +246,13 @@ static void drawHeader() {
   else if (!view.onTrack) line = "Off mapped track - " + fmtD(view.offBy) + " away";
   else if (!view.dir) line = "Move to see what's ahead";
   else line = String(view.travel == 'U' ? "UP" : view.travel == 'D' ? "DOWN" : "") + (eng.allSigs ? "  all signals" : "");
-  uint16_t lc = view.travel == 'U' ? COL_UP : view.travel == 'D' ? COL_DOWN : COL_DIM;
+  uint16_t lc = (gps.valid && view.onTrack && view.dir) ? (view.travel == 'U' ? COL_UP : view.travel == 'D' ? COL_DOWN : COL_DIM) : COL_DIM;
   int x = 8;
-  if (view.travel && view.onTrack && view.dir) { dirArrow(x, 51, view.travel, lc); x += 20; }
+  if (gps.valid && view.travel && view.onTrack && view.dir) { dirArrow(x, 51, view.travel, lc); x += 20; }
   spr.setTextColor(lc); spr.drawString(line, x, 50);
   // gradient you're on, right-hand side
   if (eng.loaded() && gps.valid && view.onTrack && view.dir && view.grade) {
-    char gb[24]; rail::gradeText(view.grade, view.gradeSign, gb, sizeof gb);
+    char gb[28]; rail::gradeText(view.grade, view.gradeSign, gb, sizeof gb);
     const uint16_t gcol = view.gradeSign > 0 ? C(255, 159, 10) : view.gradeSign < 0 ? C(48, 209, 88) : COL_DIM;
     spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(gcol);
     spr.drawString(String(view.gradeSign > 0 ? "^ " : view.gradeSign < 0 ? "v " : "- ") + gb, W - 6, 50);
@@ -257,12 +264,12 @@ static void drawMain() {
   drawHeader();
   spr.drawFastHLine(0, 70, W, COL_PANEL);
   const rail::Item& n = view.next;
-  if (view.onTrack && view.dir && n.s) {
+  if (gps.valid && view.onTrack && view.dir && n.s) {
     uint16_t c = sigCol(n.s);
     if (n.s->flags & 1) { spr.fillCircle(20, 96, 13, c); spr.fillCircle(20, 96, 8, COL_BG); } else spr.fillCircle(20, 96, 13, c);
     spr.setTextColor(COL_INK); spr.setTextDatum(textdatum_t::top_left);
     spr.setFont(&fonts::FreeSansBold18pt7b); spr.drawString(n.s->name, 42, 76);
-    spr.setFont(&fonts::Font2); spr.setTextColor(c); spr.drawString(sigTag(n.s), 44, 108);
+    spr.setFont(&fonts::Font2); spr.setTextColor(c); spr.drawString(sigTag(n.s, false), 44, 108);
     spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK);
     spr.setFont(&fonts::FreeSansBold18pt7b); spr.drawString(fmtD(n.dist), W - 6, 76);
     spr.setFont(&fonts::Font2); spr.setTextColor(COL_DIM); spr.drawString(fmtT(n.dist), W - 6, 108);
@@ -272,11 +279,11 @@ static void drawMain() {
     spr.fillRoundRect(6, 127, W - 12, 4, 2, COL_PANEL); spr.fillRoundRect(6, 127, pw, 4, 2, c);
   } else {
     spr.setTextColor(COL_DIM); spr.setTextDatum(textdatum_t::top_left); spr.setFont(&fonts::FreeSansBold12pt7b);
-    spr.drawString(view.onTrack && view.dir ? "None mapped ahead" : "Next signal", 10, 84);
+    spr.drawString(gps.valid && view.onTrack && view.dir ? "None mapped ahead" : "Next signal", 10, 84);
   }
   // road pair / triple or the next two items
   spr.setTextDatum(textdatum_t::top_left); spr.setFont(&fonts::Font2);
-  if (view.nRoad >= 2 && view.onTrack) {
+  if (gps.valid && view.nRoad >= 2 && view.onTrack) {
     spr.setTextColor(COL_DIM); spr.drawString("ROAD", 6, 140);
     const int n = view.nRoad > 3 ? 3 : view.nRoad;
     const int bw = n == 3 ? 86 : 128, step = n == 3 ? 90 : 134;
@@ -290,14 +297,14 @@ static void drawMain() {
       String lab = *rl ? String(s->name) + " " + rl : String(s->name);
       spr.drawString(lab, x + 5, 142);
     }
-  } else {
+  } else if (gps.valid && view.onTrack) {
     for (int i = 0; i < 2 && i < view.nList; i++) {
       const rail::Item& it = view.list[i]; int y = 137 + i * 16;
       uint16_t c = it.g ? (it.gs > 0 ? C(255, 159, 10) : it.gs < 0 ? C(48, 209, 88) : COL_DIM) : it.s ? sigCol(it.s) : it.f->kind == 1 ? COL_SP : it.f->kind == 2 ? COL_N : it.f->kind == 3 ? COL_LX : COL_DIM;
       spr.fillCircle(11, y + 7, 4, c);
-      spr.setTextColor(COL_INK); char gb[24] = ""; if (it.g) { strcpy(gb, "Grade "); rail::gradeText(it.g, it.gs, gb + 6, 18); }
+      spr.setTextColor(COL_INK); char gb[32] = ""; if (it.g) { strcpy(gb, "Grade "); rail::gradeText(it.g, it.gs, gb + 6, sizeof(gb) - 6); }
       spr.drawString(it.g ? String(gb) : it.s ? String(it.s->name) : String(rail::featText(it.f)), 22, y);
-      if (it.s) { spr.setTextColor(c); spr.drawString(sigTag(it.s), 82, y); }
+      if (it.s) { spr.setTextColor(c); spr.drawString(sigTag(it.s, true), 80, y); }
       spr.setTextDatum(textdatum_t::top_right); spr.setTextColor(COL_INK); spr.drawString(fmtD(it.dist), W - 6, y);
       spr.setTextColor(COL_DIM); spr.drawString(fmtT(it.dist), W - 80, y); spr.setTextDatum(textdatum_t::top_left);
     }
@@ -305,11 +312,11 @@ static void drawMain() {
   }
 }
 
-// track drawing: your line straightened out ahead to the right, signals on it
+// track drawing: your line straightened out ahead to the right, signals for your direction/road on it
 static void drawTrackPage() {
   drawHeader();
   spr.drawFastHLine(0, 70, W, COL_PANEL);
-  if (!view.onTrack || !eng.loaded()) return;
+  if (!gps.valid || !view.onTrack || !eng.loaded()) return;
   const rail::Header* h = eng.header();
   const float mx0 = 111320.0f * cosf((float)gps.lat * (float)M_PI / 180.0f), my0 = 110540.0f;
   const float px = (float)(gps.lon - h->lon0) * mx0, py = (float)(gps.lat - h->lat0) * my0;
@@ -318,7 +325,7 @@ static void drawTrackPage() {
   float hx = 1, hy = 0;
   for (int i = 0; i < t->pn - 1; i++) {
     const rail::Pt* A = eng.pt(t->p0 + i); const rail::Pt* B = eng.pt(t->p0 + i + 1);
-    if (B->cum >= view.along) { hx = (B->dlon - A->dlon) * mx0 * dirv; hy = (B->dlat - A->dlat) * my0 * dirv; break; }
+    if (B->cum > A->cum && B->cum >= view.along) { hx = (B->dlon - A->dlon) * mx0 * dirv; hy = (B->dlat - A->dlat) * my0 * dirv; break; }
   }
   float hl = sqrtf(hx * hx + hy * hy); if (hl < 1e-3f) { hx = 1; hy = 0; hl = 1; } hx /= hl; hy /= hl;
   const float scale = 300.0f / 3000.0f;           // 3 km across the screen
@@ -336,16 +343,32 @@ static void drawTrackPage() {
       lx = sx; ly = sy; lin = in;
     }
   }
-  // signals
+  // signals (filtered by direction, active branch, and road choice, deduplicated on screen)
   spr.setFont(&fonts::Font2);
-  for (int i = 0; i < h->nS; i++) {
-    const rail::Sig* s = eng.sig(i);
-    int sx, sy; toScr(s->dlon * mx0, s->dlat * my0, sx, sy);
-    if (sx < 0 || sx > W || sy < 74 || sy > H) continue;
-    const rail::Track* st = nullptr; (void)st;
-    uint16_t c = sigCol(s);
-    spr.fillCircle(sx, sy, 4, c);
-    spr.setTextColor(c); spr.setTextDatum(textdatum_t::bottom_center); spr.drawString(s->name, sx, sy - 5);
+  int drawnX[32], drawnY[32], nDrawn = 0;
+  const int nextT = dirv > 0 ? t->lE : t->lS, nextDir = dirv > 0 ? t->lEDir : t->lSDir;
+  const int prevT = dirv > 0 ? t->lS : t->lE, prevDir = -(dirv > 0 ? t->lSDir : t->lEDir);
+  const int wantDirc = view.travel == 'U' ? 1 : view.travel == 'D' ? 2 : 0;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int ti = 0; ti < h->nT; ti++) {
+      if ((ti == view.t) != (pass == 0)) continue;
+      const rail::Track* tt = eng.track(ti);
+      const int td = ti == view.t ? (view.dir ? view.dir : 0) : ti == nextT ? nextDir : ti == prevT ? prevDir : 0;
+      for (int si = 0; si < tt->sn; si++) {
+        const rail::Sig* s = eng.sig(tt->s0 + si);
+        if (eng.hiddenByRoad(s) || !eng.visibleOn(s, td)) continue;
+        if (!td && !eng.allSigs && wantDirc && s->dirc && s->dirc != wantDirc) continue;
+        int sx, sy; toScr(s->dlon * mx0, s->dlat * my0, sx, sy);
+        if (sx < 0 || sx > W || sy < 74 || sy > H) continue;
+        bool clash = false;
+        for (int k = 0; k < nDrawn; k++) if (abs(drawnX[k] - sx) < 8 && abs(drawnY[k] - sy) < 8) { clash = true; break; }
+        if (clash) continue;
+        if (nDrawn < 32) { drawnX[nDrawn] = sx; drawnY[nDrawn] = sy; nDrawn++; }
+        uint16_t c = sigCol(s);
+        spr.fillCircle(sx, sy, 4, c);
+        spr.setTextColor(c); spr.setTextDatum(textdatum_t::bottom_center); spr.drawString(s->name, sx, sy - 5);
+      }
+    }
   }
   spr.fillTriangle(ox - 7, oy - 6, ox - 7, oy + 6, ox + 6, oy, COL_INK);   // you
   spr.setTextDatum(textdatum_t::bottom_right); spr.setTextColor(COL_DIM); spr.drawString("3 km", W - 4, H - 2);
@@ -379,7 +402,6 @@ static void render() {
   spr.pushSprite(0, 0);
 }
 
-// ---------------- setup / loop ----------------
 // ---------------- low-battery cut-off ----------------
 // Below CUT_V (under load) for 30 s: GPS into backup mode, screen off, ESP32 deep sleep.
 // Wakes every 10 min to look: it only starts again once the battery is charging/charged (above WAKE_V),
@@ -389,22 +411,38 @@ static uint32_t lowSince = 0; static bool warned = false;
 static float quickBattV() { uint32_t s = 0; for (int i = 0; i < 16; i++) s += analogReadMilliVolts(PIN_BAT); return s / 16.0f * 2.0f / 1000.0f; }
 static void gpsBackupMode() {
   // u-blox UBX-RXM-PMREQ (16-byte form, M8/M10): backup mode, no timeout, force, wake on UART RX activity.
-  // MAX-M10S: drops to ~tens of uA; any byte from the board at power-up wakes it again.
+  // Send across all common bauds so the GPS enters ~15 uA backup mode even if Serial1 was mid-scan.
   uint8_t m[24] = { 0xB5, 0x62, 0x02, 0x41, 0x10, 0x00,
                     0x00, 0, 0, 0,             // version 0, reserved
                     0, 0, 0, 0,                // duration 0 = until woken
                     0x06, 0, 0, 0,             // flags: backup | force
                     0x08, 0, 0, 0 };           // wakeupSources: UART RX
   uint8_t a = 0, c = 0; for (int i = 2; i < 22; i++) { a += m[i]; c += a; } m[22] = a; m[23] = c;
-  Serial1.write(m, sizeof m); Serial1.flush(); delay(100);
+  for (int k = 0; k < 3; k++) {
+    int bi = (baudIdx + k) % 3;
+    Serial1.updateBaudRate(BAUDS[bi]);
+    Serial1.write(m, sizeof m); Serial1.flush(); delay(30);
+    if (baudLocked) break;
+  }
+  delay(50);
 }
-static void sleepNow(bool gpsAwake) {
-  if (gpsAwake) gpsBackupMode();
-  lcd.setBrightness(0); lcd.sleep();
-  digitalWrite(PIN_POWER_ON, LOW); gpio_hold_en((gpio_num_t)PIN_POWER_ON); gpio_deep_sleep_hold_en();
+static void armDeepSleep() {
+  rtc_gpio_pullup_en((gpio_num_t)PIN_BTN_R);
+  rtc_gpio_pulldown_dis((gpio_num_t)PIN_BTN_R);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_R, 0);          // KEY button
   esp_sleep_enable_timer_wakeup(10ULL * 60 * 1000000);              // look again in 10 min
   esp_deep_sleep_start();
+}
+static void sleepNow(bool gpsAwake) {
+  if (gpsAwake) gpsBackupMode();
+  Serial1.end();
+  // Hold GPS RX idle HIGH so 10-min voltage checks don't glitch the line and wake the MAX-M10S
+  pinMode(PIN_GPS_TX, OUTPUT); digitalWrite(PIN_GPS_TX, HIGH); gpio_hold_en((gpio_num_t)PIN_GPS_TX);
+  lcd.setBrightness(0); lcd.sleep();
+  pinMode(PIN_LCD_BL, OUTPUT); digitalWrite(PIN_LCD_BL, LOW);
+  digitalWrite(PIN_POWER_ON, LOW); gpio_hold_en((gpio_num_t)PIN_POWER_ON);
+  gpio_deep_sleep_hold_en();
+  armDeepSleep();
 }
 static void lowBatteryCheck() {
   readBatt();
@@ -428,13 +466,13 @@ void setup() {
     if (why == ESP_SLEEP_WAKEUP_TIMER || why == ESP_SLEEP_WAKEUP_EXT0) {
       const float v = quickBattV();
       if (v < 4.5f && v < (why == ESP_SLEEP_WAKEUP_TIMER ? WAKE_V : CUT_V + 0.1f)) {
-        esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BTN_R, 0);
-        esp_sleep_enable_timer_wakeup(10ULL * 60 * 1000000);
-        esp_deep_sleep_start();                                       // PIN_POWER_ON is still held low
+        armDeepSleep();                                               // PIN_POWER_ON & PIN_GPS_TX remain held
       }
     }
   }
   gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
+  gpio_hold_dis((gpio_num_t)PIN_GPS_TX);
+  rtc_gpio_deinit((gpio_num_t)PIN_BTN_R);
   pinMode(PIN_POWER_ON, OUTPUT); digitalWrite(PIN_POWER_ON, HIGH);   // keeps the screen powered on battery
   pinMode(PIN_BTN_L, INPUT_PULLUP); pinMode(PIN_BTN_R, INPUT_PULLUP);
   Serial.begin(115200);
@@ -444,11 +482,12 @@ void setup() {
   COL_TRACK = C(61, 139, 255); COL_SP = C(48, 209, 88); COL_N = C(191, 90, 242); COL_LX = C(255, 159, 10); COL_OK = C(48, 209, 88); COL_BAD = C(255, 69, 58);
   spr.setColorDepth(16); spr.setPsram(true); spr.createSprite(W, H);
   prefs.begin("rail", false);
-  brightIdx = prefs.getInt("bright", 2); page = prefs.getInt("page", 0) % PAGES; eng.allSigs = prefs.getBool("all", false);
+  brightIdx = prefs.getInt("bright", 2) % 4; page = prefs.getInt("page", 0) % PAGES; eng.allSigs = prefs.getBool("all", false);
+  baudIdx = prefs.getInt("baud", 0) % 3; if (baudIdx < 0) baudIdx = 0;
   lcd.setBrightness(BRIGHT[brightIdx]);
   if (!LittleFS.begin(true, "/littlefs", 10, "ffat")) toast("Storage error");
   if (!loadRail()) toast(LittleFS.exists("/rail.bin") ? "Re-upload network via Wi-Fi" : "No network loaded", 3000);
-  Serial1.begin(BAUDS[0], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX); baudSince = millis();
+  Serial1.begin(BAUDS[baudIdx], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX); baudSince = millis();
   for (int i = 0; i < 8; i++) Serial1.write(0xFF);                 // any bytes wake the GPS from backup mode
 }
 
