@@ -35,6 +35,33 @@ inline int roleRank(int r) {
   switch (r) { case R_UPLINE: return 1; case R_MAIN: case R_EXIT: return 2; case R_HOME: return 3;
                case R_ANGLE: return 4; case R_DOWNLINE: return 5; case R_LOOP: return 6; case R_SHUNT: return 7; default: return 9; }
 }
+// Crossing-loop ends where the loop sits on the driver's LEFT (looking out the cab in the signal's facing direction)
+inline bool isLoopLeft(const char* name, char sDir) {
+  const char a = name[0] >= 'a' ? name[0] - 32 : name[0];
+  const char b = name[1] >= 'a' ? name[1] - 32 : name[1];
+  #define LL(c1, c2, d) (a == (c1) && b == (c2) && sDir == (d))
+  return LL('E','C','D') || LL('S','C','D') || LL('L','R','D') || LL('M','O','U') ||
+         LL('V','A','U') || LL('M','M','D') || LL('B','G','U') || LL('R','M','D') ||
+         LL('W','R','U') || LL('P','D','U') || LL('H','W','U') || LL('L','T','D');
+  #undef LL
+}
+inline int cabSideRank(const Sig* s, char travel) {
+  const char a = s->name[0] >= 'a' ? s->name[0] - 32 : s->name[0];
+  const char b = s->name[1] >= 'a' ? s->name[1] - 32 : s->name[1];
+  const char sDir = s->dirc == 1 ? 'U' : s->dirc == 2 ? 'D' : 0;
+  const char vDir = travel ? travel : (sDir ? sDir : 'U');
+  const int r = s->role;
+  if (r == R_UPLINE || r == R_DOWNLINE || r == R_ANGLE || (a == 'W' && b == 'T' && r == R_MAIN)) {
+    if (vDir == 'D') return r == R_DOWNLINE ? 1 : (r == R_UPLINE || r == R_MAIN) ? 2 : (a == 'C' && b == 'A' ? 3 : 0);
+    return r == R_ANGLE ? (a == 'C' && b == 'A' ? 0 : 3) : (r == R_UPLINE || r == R_MAIN) ? 1 : 2;
+  }
+  if (r == R_LOOP || r == R_MAIN || r == R_EXIT) {
+    bool ll = isLoopLeft(s->name, sDir ? sDir : vDir);
+    if (travel && sDir && travel != sDir) ll = !ll;
+    return r == R_LOOP ? (ll ? 1 : 2) : (ll ? 2 : 1);
+  }
+  return roleRank(r) + 3;
+}
 static const char* featText(int k) {
   switch (k) { case 1: return "Station prot. magnet"; case 2: return "Neutral section"; case 3: return "Protected LX"; default: return "Marker"; }
 }
@@ -144,11 +171,8 @@ class Engine {
         if (nv < 2) continue;
         const float x = xOff + (vis[0]->along - baseAlong) * dT;
         if (x < loLim || x > hiLim) continue;
-        if (nv == 3) {
-          auto ord3 = [](int r) { return r == R_ANGLE ? 0 : r == R_UPLINE ? 1 : r == R_DOWNLINE ? 2 : 3; };
-          for (int p = 0; p < 2; p++) for (int q = p + 1; q < 3; q++) if (ord3(vis[q]->role) < ord3(vis[p]->role)) { const Sig* tmp = vis[p]; vis[p] = vis[q]; vis[q] = tmp; }
-        } else if (nv == 2 && roleRank(vis[1]->role) < roleRank(vis[0]->role)) {
-          const Sig* tmp = vis[0]; vis[0] = vis[1]; vis[1] = tmp;
+        for (int p = 0; p < nv - 1; p++) for (int q = p + 1; q < nv; q++) {
+          if (cabSideRank(vis[q], travel) < cabSideRank(vis[p], travel)) { const Sig* tmp = vis[p]; vis[p] = vis[q]; vis[q] = tmp; }
         }
         bool distinct = true;
         for (int p = 0; p < nv; p++) {

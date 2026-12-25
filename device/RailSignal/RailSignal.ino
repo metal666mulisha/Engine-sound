@@ -20,7 +20,7 @@
 #include "Board.h"
 #include "webpage.h"
 
-#define FW_VERSION "1.4"
+#define FW_VERSION "1.5"
 
 // ---------------- pins (T-Display-S3) ----------------
 static const int PIN_POWER_ON = 15, PIN_LCD_BL = 38, PIN_BAT = 4, PIN_BTN_L = 0, PIN_BTN_R = 14;

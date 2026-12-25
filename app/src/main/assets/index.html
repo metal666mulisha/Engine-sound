@@ -222,7 +222,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.13";
+const VERSION = "2.14";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -492,6 +492,23 @@ for (const [id, i] of [["roadA", 0], ["roadB", 1], ["roadC", 2]]) $(id).addEvent
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
 // signals the 14/16/18 · 23/25/27 pattern doesn't cover, set from the route maps
 const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop", WT55: "Angle", WT56: "main line", LT26: "balloon exit", LT24: "loop", BA23: "balloon exit" };
+// Crossing-loop ends where the loop sits on the driver's LEFT (looking out the cab in the signal's facing direction)
+const LOOP_LEFT = new Set(["EC:D", "SC:D", "LR:D", "MO:U", "VA:U", "MM:D", "BG:U", "RM:D", "WR:U", "PD:U", "HW:U", "LT:D"]);
+const KNOWN_LOOPS = new Set("RE MN EC SC LR MO VA MM BG RM WR PD HW SI LT".split(" "));
+function cabSideRank(s, viewDir, cabOsm) {
+  const si = sigInfo(s), r = si.role, loc = (s.name || "").slice(0, 2).toUpperCase(), sDir = si.dir, vDir = viewDir || sDir || "U";
+  if (r === "Up line" || r === "Down line" || r === "Angle" || (loc === "WT" && r === "main line")) {
+    if (vDir === "D") return r === "Down line" ? 1 : (r === "Up line" || r === "main line") ? 2 : (loc === "CA" ? 3 : 0);
+    return r === "Angle" ? (loc === "CA" ? 0 : 3) : (r === "Up line" || r === "main line") ? 1 : 2;
+  }
+  if (r === "loop" || r === "main line" || r === "balloon exit") {
+    if (!KNOWN_LOOPS.has(loc) && (cabOsm === "L" || cabOsm === "R")) return cabOsm === "L" ? 1 : 2;
+    let ll = LOOP_LEFT.has(loc + ":" + (sDir || vDir));
+    if (viewDir && sDir && viewDir !== sDir) ll = !ll;
+    return r === "loop" ? (ll ? 1 : 2) : (ll ? 2 : 1);
+  }
+  return 9;
+}
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
 const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA36":"U","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT39":"D","LT51":"D","MI42":"D","MO55":"D","MO56":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
@@ -1194,8 +1211,8 @@ function update(ll, kmh) {
       }
     }
     for (const ps of pairs) {
-      if (ps.length === 3) { // three roads at one spot: Angle / Up line / Down line
-        const ORD = ["Angle", "Up line", "Down line"], rk = x => sigInfo(x.s).role, srt = ps.slice().sort((a, b) => ORD.indexOf(rk(a)) - ORD.indexOf(rk(b)));
+      if (ps.length === 3) { // three roads at one spot: ordered left-to-right from the driver's cab view
+        const rk = x => sigInfo(x.s).role, srt = ps.slice().sort((a, b) => cabSideRank(a.s, travelDir, "") - cabSideRank(b.s, travelDir, ""));
         let pick = null, how = "";
         if (road.manual) { pick = srt.find(x => rk(x) === road.manual) || null; how = "manual"; }
         if (!pick && travelDir) { const want = travelDir === "U" ? "Up line" : "Down line"; pick = srt.find(x => rk(x) === want) || null; how = "dir"; }
@@ -1206,7 +1223,9 @@ function update(ll, kmh) {
       const recE = ps.find(q => !q.s.adjacent) || ps[0], othE = ps.find(q => q !== recE);
       const roleOf = q => sigInfo(q).role;
       const rside = osm.length && recE.t === bt ? pairSide(bt, recE.s) : "", oside = rside ? (rside === "L" ? "R" : "L") : "";
-      const srt = [recE, othE].sort((a, b) => roleRank(roleOf(a.s)) - roleRank(roleOf(b.s)));
+      const cabOf = s => !s ? "" : d > 0 ? s : (s === "L" ? "R" : "L");
+      const srt = [recE, othE].sort((a, b) =>
+        cabSideRank(a.s, travelDir, cabOf(a === recE ? rside : oside)) - cabSideRank(b.s, travelDir, cabOf(b === recE ? rside : oside)));
       const a = srt[0].s, b = srt[1].s, ra = roleOf(a), rb = roleOf(b);
       const byRole = !!(ra && rb && ra !== rb);
       const sa = a === recE.s ? rside : oside, sb = b === recE.s ? rside : oside;
