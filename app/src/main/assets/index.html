@@ -14,7 +14,19 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
     font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow:hidden; user-select:none; }
-  #map { position:absolute; inset:0; background:#1a1d24; }
+  #mapWrap { position:fixed; inset:0; overflow:hidden; background:#1a1d24; }
+  #map { position:absolute; left:50%; top:50%; background:#1a1d24;
+    transform:translate(-50%,-50%) rotate(var(--map-rot,0deg)); transform-origin:50% 50%;
+    transition:transform .45s ease-out; will-change:transform; }
+  #map.no-rot-anim { transition:none; }
+  .rot-fix { display:inline-block; transform:rotate(var(--map-crot,0deg)); transition:transform .45s ease-out; }
+  #map.no-rot-anim .rot-fix { transition:none; }
+  .leaflet-popup-content-wrapper { transform:rotate(var(--map-crot,0deg)); }
+  #dlWrap { display:none; margin-top:8px; background:var(--panel2); border-radius:12px; padding:10px 12px; }
+  #dlBar { height:6px; background:#0e121c; border-radius:4px; overflow:hidden; margin-top:6px; }
+  #dlBar div { height:100%; width:0; background:var(--blue); transition:width .25s; }
+  #dlStat { font-size:12px; color:var(--dim); display:flex; justify-content:space-between; }
+  #cacheInfo { font-size:12px; color:var(--dim); margin:2px 0 6px; }
   .panel { position:absolute; z-index:1000; background:var(--panel); border-radius:18px;
     box-shadow:0 6px 24px rgba(0,0,0,.55); border:1px solid var(--line); backdrop-filter:blur(8px); }
   .num { font-variant-numeric:tabular-nums; }
@@ -137,7 +149,7 @@
 </style>
 </head>
 <body>
-<div id="map"></div>
+<div id="mapWrap"><div id="map"></div></div>
 
 <div id="top" class="panel">
   <div id="kmBox">
@@ -155,6 +167,8 @@
 <div id="btns">
   <button class="fab on" id="bFollow" title="Follow">
     <svg viewBox="0 0 24 24"><path d="M12 2 4.5 20.3l.7.7L12 18l6.8 3 .7-.7z"/></svg></button>
+  <button class="fab" id="bOrient" title="Map orientation (North up / Heading up)">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><g id="compNeedle" style="transform-origin:12px 12px;transition:transform .45s ease-out"><polygon points="12,5 15,12 9,12" fill="#ff453a" stroke="none"/><polygon points="12,19 15,12 9,12" fill="#e5e5ea" stroke="none"/></g></svg></button>
   <button class="fab" id="bSearch" title="Search">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></button>
   <button class="fab" id="bLayers" title="Map style">
@@ -192,15 +206,21 @@
   <div class="sec">DISPLAY</div>
   <div class="opt" style="display:block"><div>Signal colours<small><span style="color:#ff453a;font-weight:800">● Up</span> (13–20) &nbsp; <span style="color:#2fd3ff;font-weight:800">● Down</span> (21–29) &nbsp; ◯ ring = approach<br>Up 14 home · 16 main · 18 loop &nbsp;|&nbsp; Down 27 home · 25 main · 23 loop</small></div></div>
   <div class="opt"><div>All signals<small>Off: only signals for the way you're travelling (Up or Down)</small></div><div class="sw" data-k="allSigs"></div></div>
+  <div class="opt"><div>Heading up (direction of travel)<small>Rotates the map so your direction of travel is always up</small></div><div class="sw" data-k="headingUp"></div></div>
   <div class="opt"><div>Look ahead<small>Keeps more of the track ahead of you on screen</small></div><div class="sw" data-k="lookahead"></div></div>
   <div class="opt"><div>5 km gradient profile<small>Mini side-view of hills &amp; dips (2 km behind, 3 km ahead)</small></div><div class="sw" data-k="showProfile"></div></div>
   <div class="opt"><div>Estimated km pegs<small>Pegs worked out from spacing (shown as ~N)</small></div><div class="sw" data-k="showEst"></div></div>
   <div class="opt"><div>Other markers<small>$ signals, station protection magnets (Sp), neutral sections (N), protected level crossings (LX)</small></div><div class="sw" data-k="showOther"></div></div>
+  <div class="sec">OFFLINE MAP</div>
+  <div id="cacheInfo">Saved on phone: checking…</div>
+  <button class="btn primary" id="bDlMap">⬇&nbsp; Download map for offline use</button>
+  <div id="dlWrap"><div id="dlStat"><span id="dlTxt">Preparing…</span><span id="dlPct" class="num">0%</span></div><div id="dlBar"><div></div></div></div>
+  <div class="opt"><div>Offline map only (no mobile data)<small>Never fetch map tiles over mobile data — uses saved tiles only</small></div><div class="sw" data-k="offlineOnly"></div></div>
+  <button class="btn" id="bCache">🧹&nbsp; Clear saved map tiles</button>
   <div class="sec">NETWORK</div>
   <button class="btn" id="bLoad">📂&nbsp; Load / update network file</button>
   <button class="btn" id="bOsm">🛤&nbsp; Download track detail (for main/loop detection)</button>
   <button class="btn" id="bFit">🗺&nbsp; Show whole network</button>
-  <button class="btn" id="bCache">🧹&nbsp; Clear saved map tiles</button>
   <div class="about" id="about"></div>
 </div></div>
 
@@ -222,7 +242,7 @@
 <script src="leaflet/leaflet.js"></script>
 <script>
 "use strict";
-const VERSION = "2.14";
+const VERSION = "2.15";
 // ================= helpers =================
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
 const $ = id => document.getElementById(id);
@@ -266,34 +286,132 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
-const settings = Object.assign({ style: "street", lookahead: true, showProfile: true, showEst: true, showOther: true, allSigs: false }, store.get("settings", {}));
+const settings = Object.assign({ style: "street", headingUp: true, offlineOnly: false, lookahead: true, showProfile: true, showEst: true, showOther: true, allSigs: false }, store.get("settings", {}));
 const saveSettings = () => store.set("settings", settings);
 
-// ================= map + cached tiles =================
+// ================= map + cached tiles + heading-up rotation =================
+let map = null, mapSizePx = 0, mapRotDeg = 0, mapBearing = null, dlActive = false, dlCancel = false;
+let follow = true, last = null, lastFixAt = 0, dir = 0, lastTrack = null, lastProj = null, heading = null, me = null, acc = null;
+function sizeMap() {
+  const el = $("map");
+  mapSizePx = Math.ceil(Math.hypot(window.innerWidth, window.innerHeight)) + 40;
+  el.classList.add("no-rot-anim");
+  el.style.width = mapSizePx + "px";
+  el.style.height = mapSizePx + "px";
+  if (map) map.invalidateSize({ animate: false });
+  requestAnimationFrame(() => el.classList.remove("no-rot-anim"));
+}
+sizeMap();
 const lastView = store.get("view", { c: [-21.95, 148.1], z: 10 });
-const map = L.map("map", { zoomControl: false, attributionControl: true, zoomSnap: 0.5 }).setView(lastView.c, lastView.z);
+map = L.map("map", { zoomControl: false, attributionControl: false, zoomSnap: 0.5 }).setView(lastView.c, lastView.z);
 map.on("moveend", () => store.set("view", { c: [map.getCenter().lat, map.getCenter().lng], z: map.getZoom() }));
+window.addEventListener("resize", sizeMap);
 
-// cache-first tiles: every tile you look at is kept on the phone, so routes you've viewed work without signal
+// keep dragging and tapping pixel-accurate at any map rotation angle
+map.dragging._draggable.on("predrag", () => {
+  if (!mapRotDeg) return;
+  const d = map.dragging._draggable;
+  const dx = d._newPos.x - d._startPos.x, dy = d._newPos.y - d._startPos.y;
+  const a = rad(-mapRotDeg), ca = Math.cos(a), sa = Math.sin(a);
+  d._newPos = L.point(d._startPos.x + dx * ca - dy * sa, d._startPos.y + dx * sa + dy * ca);
+});
+map.mouseEventToContainerPoint = function(e) {
+  const sx = e.clientX - window.innerWidth / 2, sy = e.clientY - window.innerHeight / 2;
+  const a = rad(-mapRotDeg), ca = Math.cos(a), sa = Math.sin(a);
+  const lx = sx * ca - sy * sa, ly = sx * sa + sy * ca;
+  const sz = this.getSize();
+  return L.point(sz.x / 2 + lx, sz.y / 2 + ly);
+};
+function setMapRot(targetRot, immediate) {
+  const delta = ((targetRot - mapRotDeg + 540) % 360 + 360) % 360 - 180;
+  if (!immediate && Math.abs(delta) < 1.5 && targetRot !== 0) return;
+  mapRotDeg += delta;
+  const el = $("map");
+  if (immediate && el) el.classList.add("no-rot-anim");
+  const r = document.documentElement.style;
+  r.setProperty("--map-rot", mapRotDeg.toFixed(1) + "deg");
+  r.setProperty("--map-crot", (-mapRotDeg).toFixed(1) + "deg");
+  const needle = $("compNeedle");
+  if (needle) needle.style.transform = `rotate(${mapRotDeg.toFixed(1)}deg)`;
+  if (immediate && el) requestAnimationFrame(() => el.classList.remove("no-rot-anim"));
+}
+function updateMapRotation() {
+  if (!settings.headingUp) { setMapRot(0); return; }
+  let b = null;
+  if (lastTrack && lastProj && dir) {
+    const p0 = pointAt(lastTrack, lastProj.along), p1 = pointAt(lastTrack, lastProj.along + dir * 100);
+    if (hav(p0, p1) > 15) b = bearing(p0, p1);
+    else {
+      const segB = bearing(lastTrack.pts[lastProj.seg], lastTrack.pts[lastProj.seg + 1]);
+      b = dir > 0 ? segB : (segB + 180) % 360;
+    }
+  } else if (heading != null && last && last.kmh > 3) {
+    b = heading;
+  }
+  if (b != null) mapBearing = b;
+  if (mapBearing != null) setMapRot(-mapBearing);
+}
+
+// cache-first tiles with offline-only mode and parent-tile upscaling fallback so zoomed-in offline views never go blank
+function fetchWithTimeout(url, ms = 6000) {
+  if (!window.AbortController) return fetch(url, { mode: "cors" });
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+  return fetch(url, { mode: "cors", signal: ac.signal }).finally(() => clearTimeout(t));
+}
+async function upscaleFromCache(layer, cache, coords) {
+  for (let dz = 1; dz <= 5; dz++) {
+    const pz = coords.z - dz;
+    if (pz < 6) break;
+    const px = coords.x >> dz, py = coords.y >> dz;
+    const hit = await cache.match(layer.getTileUrl({ x: px, y: py, z: pz }));
+    if (!hit) continue;
+    const blob = await hit.blob();
+    const u = URL.createObjectURL(blob);
+    try {
+      const bmp = await new Promise((res, rej) => {
+        const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = u;
+      });
+      const cv = document.createElement("canvas"); cv.width = 256; cv.height = 256;
+      const scale = 1 << dz, sw = 256 / scale;
+      const sx = (coords.x - (px << dz)) * sw, sy = (coords.y - (py << dz)) * sw;
+      cv.getContext("2d").drawImage(bmp, sx, sy, sw, sw, 0, 0, 256, 256);
+      return cv.toDataURL("image/png");
+    } finally { URL.revokeObjectURL(u); }
+  }
+  return null;
+}
 const CachedLayer = L.TileLayer.extend({
   createTile(coords, done) {
     const img = document.createElement("img");
     img.alt = ""; img.setAttribute("role", "presentation");
     const url = this.getTileUrl(coords);
     if (!window.caches) { img.onload = () => done(null, img); img.onerror = e => done(e, img); img.src = url; return img; }
-    caches.open("tiles-v1").then(c => c.match(url).then(hit => hit || fetch(url, { mode: "cors" }).then(res => {
-      if (!res.ok) throw new Error("tile " + res.status);
-      c.put(url, res.clone());
-      return res;
-    }))).then(res => res.blob()).then(b => {
-      const u = URL.createObjectURL(b);
-      img.onload = () => { URL.revokeObjectURL(u); done(null, img); };
-      img.onerror = e => { URL.revokeObjectURL(u); done(e, img); };
-      img.src = u;
+    caches.open("tiles-v1").then(async c => {
+      let res = await c.match(url);
+      if (!res && !settings.offlineOnly && navigator.onLine !== false) {
+        try {
+          const net = await fetchWithTimeout(url, 6000);
+          if (net.ok) { await c.put(url, net.clone()); res = net; }
+        } catch (e) {}
+      }
+      if (res) {
+        const b = await res.blob(), u = URL.createObjectURL(b);
+        img.onload = () => { URL.revokeObjectURL(u); done(null, img); };
+        img.onerror = e => { URL.revokeObjectURL(u); done(e, img); };
+        img.src = u;
+        return;
+      }
+      const fallback = await upscaleFromCache(this, c, coords);
+      if (fallback) {
+        img.onload = () => done(null, img);
+        img.onerror = e => done(e, img);
+        img.src = fallback;
+      } else done(new Error("offline miss"), img);
     }).catch(e => done(e, img));
     return img;
   }
 });
+const STYLE_NAMES = { street: "Street", dark: "Night", sat: "Satellite" };
 const layers = {
   street: new CachedLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
   dark: new CachedLayer("https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }),
@@ -306,6 +424,7 @@ function setStyle(s) {
   curLayer = layers[s] || layers.street; curLayer.addTo(map); curLayer.bringToBack();
   settings.style = s; saveSettings();
   document.querySelectorAll("#styleSeg button").forEach(b => b.classList.toggle("on", b.dataset.s === s));
+  if (typeof syncDlBtn === "function") syncDlBtn();
 }
 setStyle(settings.style);
 
@@ -563,7 +682,7 @@ function loadNetwork(gj) {
       const twin = sigDots.find(d => hav(d.ll, ll) < 15 && (!sigInfo(d.pts[0]).dir || sigInfo(d.pts[0]).dir === sigInfo(p).dir));
       if (twin) {
         twin.names.push(p.name); twin.pts.push(pt);
-        twin.m.setTooltipContent(twin.pts.map(sigSpan).join(" / "));
+        twin.m.setTooltipContent(`<span class="rot-fix">${twin.pts.map(sigSpan).join(" / ")}</span>`);
         continue;
       }
     }
@@ -574,7 +693,7 @@ function loadNetwork(gj) {
     }).addTo(netLayer);
     const label = kind === "signal" ? sigSpan(p) : kind === "km" ? (est ? "~" : "") + p.name : kind === "marker" ? "$" : kind === "speed" ? "Sp" :
       kind === "neutral" ? "N" : kind === "crossing" ? "LX" : p.name;
-    m.bindTooltip(label, { permanent: true, direction: kind === "km" ? "left" : "right", offset: [kind === "km" ? -7 : 7, 0],
+    m.bindTooltip(`<span class="rot-fix">${label}</span>`, { permanent: true, direction: kind === "km" ? "left" : "right", offset: [kind === "km" ? -7 : 7, 0],
       className: "lbl " + (kind === "km" ? "km" : kind === "signal" ? "sig" : "oth") + (est ? " est" : "") + (main ? "" : " othm") });
     if (kind === "signal") { const d = { ll, m, names: [p.name], pts: [pt] }; sigDots.push(d); m.on("click", () => showPointPopup(pt, d.pts)); }
     else m.on("click", () => showPointPopup(pt));
@@ -719,21 +838,147 @@ const pick = () => { closeOv(); fileInput.click(); };
 $("bLoad").onclick = pick; $("bLoad2").onclick = pick;
 function fitAll() {
   const b = L.latLngBounds([]); tracks.forEach(t => t.pts.forEach(p => b.extend(p)));
-  if (b.isValid()) { setFollow(false); map.fitBounds(b, { padding: [40, 40] }); }
+  if (b.isValid()) {
+    setFollow(false);
+    const px = Math.max(40, Math.round((mapSizePx - window.innerWidth) / 2) + 40);
+    const py = Math.max(40, Math.round((mapSizePx - window.innerHeight) / 2) + 40);
+    map.fitBounds(b, { padding: [px, py] });
+  }
 }
 $("bFit").onclick = () => { closeOv(); fitAll(); };
-$("bCache").onclick = async () => { if (window.caches) await caches.delete("tiles-v1"); toast("Saved map tiles cleared"); };
+$("bCache").onclick = async () => {
+  if (dlCancel) { dlCancel = true; }
+  if (window.caches) await caches.delete("tiles-v1");
+  toast("Saved map tiles cleared");
+  refreshCacheInfo();
+};
+
+// ================= offline corridor tile downloader =================
+function ll2tile(lat, lon, z) {
+  const n = 1 << z, x = Math.floor((lon + 180) / 360 * n);
+  const r = rad(lat), y = Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n);
+  return [x, y];
+}
+function corridorTiles(minZ, maxZ) {
+  const pts = [];
+  for (const t of tracks) {
+    for (let i = 0; i < t.pts.length - 1; i++) {
+      const a = t.pts[i], b = t.pts[i + 1], n = Math.max(1, Math.ceil(hav(a, b) / 400));
+      for (let k = 0; k <= n; k++) pts.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    }
+  }
+  const out = [];
+  for (let z = minZ; z <= maxZ; z++) {
+    const seen = new Set();
+    for (const [lat, lon] of pts) {
+      const [tx, ty] = ll2tile(lat, lon, z);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const x = tx + dx, y = ty + dy, k = x + "," + y;
+        if (!seen.has(k)) { seen.add(k); out.push({ z, x, y }); }
+      }
+    }
+  }
+  return out;
+}
+function syncDlBtn() {
+  const b = $("bDlMap"); if (!b) return;
+  const nm = STYLE_NAMES[settings.style] || "Street";
+  b.textContent = dlActive ? "⏹  Stop download" : `⬇  Download ${nm} map for offline use`;
+  b.classList.toggle("primary", !dlActive);
+}
+async function refreshCacheInfo() {
+  const el = $("cacheInfo"); if (!el) return;
+  if (!window.caches) { el.textContent = "Offline tile storage not available"; return; }
+  try {
+    const c = await caches.open("tiles-v1"), keys = await c.keys();
+    const total = keys.length;
+    const styleKey = settings.style === "street" ? "openstreetmap.org" : settings.style === "dark" ? "cartocdn.com" : "arcgisonline.com";
+    const curN = keys.filter(k => k.url.includes(styleKey)).length;
+    const nm = STYLE_NAMES[settings.style] || "Street";
+    el.textContent = total ? `Saved on phone: ${curN.toLocaleString()} ${nm} tiles (${total.toLocaleString()} total)` : "Saved on phone: none yet — tap below on Wi-Fi";
+  } catch (e) { el.textContent = "Saved on phone: unavailable"; }
+}
+async function downloadOfflineMap() {
+  if (dlActive) { dlCancel = true; $("dlTxt").textContent = "Stopping…"; return; }
+  if (!window.caches) { toast("Offline storage not supported here"); return; }
+  if (!tracks.length) { toast("Load your network file first"); return; }
+  if (settings.offlineOnly) { toast("Turn off 'Offline map only' while downloading on Wi-Fi", 3200); return; }
+  const style = settings.style, nm = STYLE_NAMES[style] || "Street", layer = layers[style] || layers.street;
+  const tiles = corridorTiles(8, 15);
+  if (!tiles.length) { toast("No tracks loaded"); return; }
+  dlActive = true; dlCancel = false; syncDlBtn();
+  $("dlWrap").style.display = "block";
+  $("dlTxt").textContent = `Checking saved ${nm} tiles…`; $("dlPct").textContent = "0%"; $("dlBar").firstElementChild.style.width = "0";
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const c = await caches.open("tiles-v1");
+  const existing = new Set((await c.keys()).map(r => r.url));
+  const urls = tiles.map(t => layer.getTileUrl(t));
+  const todo = urls.filter(u => !existing.has(u));
+  const total = urls.length;
+  let done = total - todo.length, failed = 0, idx = 0;
+  const upd = () => {
+    const pct = Math.round(done / total * 100);
+    $("dlTxt").textContent = `Downloading ${nm} map… ${done.toLocaleString()} / ${total.toLocaleString()}` + (failed ? ` (${failed} failed)` : "");
+    $("dlPct").textContent = pct + "%";
+    $("dlBar").firstElementChild.style.width = pct + "%";
+  };
+  upd();
+  const conc = style === "street" ? 2 : 4, pauseMs = style === "street" ? 60 : 20;
+  const worker = async () => {
+    while (!dlCancel && idx < todo.length) {
+      const u = todo[idx++];
+      let ok = false;
+      for (let att = 0; att < 2 && !ok && !dlCancel; att++) {
+        try {
+          const res = await fetchWithTimeout(u, 8000);
+          if (res.ok) { await c.put(u, res); ok = true; }
+          else if (res.status === 429) await new Promise(r => setTimeout(r, 800));
+        } catch (e) {}
+      }
+      if (ok) done++; else failed++;
+      upd();
+      if (pauseMs && !dlCancel) await new Promise(r => setTimeout(r, pauseMs));
+    }
+  };
+  await Promise.all(Array.from({ length: conc }, worker));
+  const stopped = dlCancel;
+  dlActive = false; dlCancel = false; syncDlBtn();
+  refreshCacheInfo();
+  if (stopped) {
+    $("dlTxt").textContent = `Paused at ${done.toLocaleString()} / ${total.toLocaleString()} — tap again to resume`;
+    toast("Download paused (progress kept)", 2600);
+  } else if (failed) {
+    $("dlTxt").textContent = `Saved ${done.toLocaleString()} / ${total.toLocaleString()} (${failed} skipped — tap again to retry)`;
+    toast(`Saved ${done.toLocaleString()} ${nm} tiles (${failed} skipped)`, 3500);
+  } else {
+    $("dlWrap").style.display = "none";
+    toast(`Offline ${nm} map ready · ${done.toLocaleString()} tiles saved`, 3500);
+  }
+}
+$("bDlMap").onclick = downloadOfflineMap;
+syncDlBtn();
 
 // ================= overlays =================
 function openOv(id) { $(id).classList.add("show"); }
 function closeOv() { document.querySelectorAll(".sheetOverlay").forEach(o => o.classList.remove("show")); }
 document.querySelectorAll(".sheetOverlay").forEach(o => o.addEventListener("click", e => { if (e.target === o) closeOv(); }));
-$("bMenu").onclick = () => openOv("menuOv");
+$("bMenu").onclick = () => { refreshCacheInfo(); syncDlBtn(); openOv("menuOv"); };
 $("bLayers").onclick = () => {
   const order = ["street", "dark", "sat"], next = order[(order.indexOf(settings.style) + 1) % 3];
   setStyle(next); toast({ street: "Street map", dark: "Night map", sat: "Satellite" }[next], 1200);
 };
-document.querySelectorAll("#styleSeg button").forEach(b => b.onclick = () => setStyle(b.dataset.s));
+document.querySelectorAll("#styleSeg button").forEach(b => b.onclick = () => { setStyle(b.dataset.s); refreshCacheInfo(); });
+function syncOrientBtn() {
+  $("bOrient").classList.toggle("on", !!settings.headingUp);
+  const sw = document.querySelector('.sw[data-k="headingUp"]');
+  if (sw) sw.classList.toggle("on", !!settings.headingUp);
+  updateMapRotation();
+}
+$("bOrient").onclick = () => {
+  settings.headingUp = !settings.headingUp; saveSettings(); syncOrientBtn();
+  toast(settings.headingUp ? "Heading up (direction of travel)" : "North up", 1400);
+  if (follow && last) recenter(true);
+};
 function syncProfBtn() {
   $("bProf").classList.toggle("on", !!settings.showProfile);
   const sw = document.querySelector('.sw[data-k="showProfile"]');
@@ -746,10 +991,13 @@ $("bProf").onclick = () => {
   if (last) update(last.ll, last.kmh);
 };
 syncProfBtn();
+syncOrientBtn();
 document.querySelectorAll(".sw").forEach(sw => {
   const k = sw.dataset.k; sw.classList.toggle("on", !!settings[k]);
   sw.parentElement.onclick = () => {
-    settings[k] = !settings[k]; sw.classList.toggle("on", settings[k]); saveSettings(); applyVisibility(); dimDots(); syncProfBtn(); if (last) update(last.ll, last.kmh);
+    settings[k] = !settings[k]; sw.classList.toggle("on", settings[k]); saveSettings(); applyVisibility(); dimDots(); syncProfBtn(); syncOrientBtn();
+    if (k === "offlineOnly") toast(settings.offlineOnly ? "Offline map only (no mobile data)" : "Online + cached map tiles", 1600);
+    if (last) update(last.ll, last.kmh);
   };
 });
 $("sheet").addEventListener("click", e => {
@@ -800,7 +1048,6 @@ function renderResults() {
 }
 
 // ================= live position =================
-let follow = true, last = null, lastFixAt = 0, dir = 0, lastTrack = null, lastProj = null, heading = null, me = null, acc = null;
 function setFollow(v) { follow = v; $("bFollow").classList.toggle("on", v); if (v && last) recenter(true); }
 $("bFollow").onclick = () => setFollow(!follow);
 map.on("dragstart", () => setFollow(false));
@@ -815,7 +1062,7 @@ function recenter(animate) {
   let c = last.ll;
   if (settings.lookahead && lastTrack && lastProj && dir) {
     // centre on a point further along the track so the train sits low on screen with the line ahead visible
-    const sz = map.getSize(), px = Math.min(sz.y * 0.22, sz.x * 0.28), mpp = 40075016 * Math.cos(rad(c[0])) / Math.pow(2, map.getZoom() + 8);
+    const px = Math.min(window.innerHeight * 0.22, window.innerWidth * 0.28), mpp = 40075016 * Math.cos(rad(c[0])) / Math.pow(2, map.getZoom() + 8);
     c = pointAt(lastTrack, lastProj.along + dir * Math.min(px * mpp, 2000));
   }
   map.panTo(c, { animate, duration: .6, easeLinearity: .4 });
@@ -846,6 +1093,7 @@ function onPos(pos) {
   $("gpsT").textContent = "±" + Math.round(a) + " m";
   last = { ll, t: now, kmh }; lastFixAt = Date.now();
   update(ll, kmh);
+  updateMapRotation();
   if (follow) recenter(true);
 }
 
