@@ -93,9 +93,9 @@ function mergeLines(raw) {
   return out;
 }
 const DUAL = new Set("HP DL PS JB JN YN BM HD BO BK WO WA BR MI TH SW BY CA MR BL CD MA IP WT ME IN".split(" "));
-const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop", WT55: "Angle", WT56: "main line", LT26: "balloon exit", LT24: "loop" };
+const ROLE_OF = { RE15: "main line", RE17: "loop", MJ23: "balloon exit", SI24: "main line", SI26: "loop", WT55: "Angle", WT56: "main line", LT26: "balloon exit", LT24: "loop", BA23: "balloon exit" };
 const FLIP = new Set(["EC", "SC", "BW", "LR"]);
-const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT39":"D","LT51":"D","MI42":"D","MO55":"D","MO56":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
+const DIR30 = {"RE39":"D","RE41":"D","NG36":"D","GA38":"D","MN38":"D","BA36":"U","BA52":"D","BD44":"D","BK31":"U","CA32":"U","CA42":"D","CA51":"U","CA52":"D","CA53":"U","CA54":"D","CA62":"D","CA63":"D","CA64":"U","CA65":"U","CA66":"D","CA67":"D","CA71":"D","CA72":"D","CA73":"D","CA74":"U","CA75":"U","CA76":"U","DL35":"D","DL37":"U","DL38":"U","DL39":"U","DL42":"D","DL51":"U","DL52":"U","DL53":"U","DL54":"D","DS86":"D","ER40":"D","GC36":"D","HD43":"D","HD44":"D","HP30":"U","HP35":"D","HP36":"D","HP37":"D","IP35":"D","JB31":"U","JB32":"U","JB33":"U","JB34":"U","JB37":"D","JB38":"D","JB41":"D","JB42":"D","JB51":"D","JB52":"D","JB53":"D","JB54":"D","JB55":"D","JB56":"D","JB59":"D","JB60":"D","JB63":"U","JB64":"U","JB67":"D","JB68":"D","JB71":"U","JB72":"U","JB73":"U","JB74":"U","JB75":"U","JB76":"U","JB77":"U","LT39":"D","LT51":"D","MI42":"D","MO55":"D","MO56":"D","NP38":"D","PD44":"D","SI34":"U","SI38":"D","WA39":"D","WA54":"D","WA55":"U","WT51":"D","WT55":"U","WT56":"U","YN31":"U","YN33":"U","YN34":"U","YN37":"U","YN38":"U","YN39":"D","YN40":"D","YN41":"U","YN42":"D","YN51":"U","YN52":"D","YN54":"D","YN55":"D","YN56":"U","YN57":"U","YN59":"D","YN61":"U","YN65":"U","YN66":"D","YN78":"D","YN90":"U","YN91":"D","YN92":"D"};
 function sigInfo(p) {
   const m = /^([A-Za-z]{2})(\d+)/.exec(p.name || ""); if (!m) return { dir: "", role: "", col: COL.unk };
   const loc = m[1].toUpperCase(), n = +m[2];
@@ -289,7 +289,7 @@ function convert(gj) {
     const mine = S.slice(t.s0);
     for (const a of mine) {
       if (a.pair >= 0) continue;
-      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
+      const mates = mine.filter(b => b !== a && b.pair < 0 && Math.abs(b.along - a.along) < 60 && a.facing === b.facing && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
       if (mates.length === 1) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
       else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 15) {
         const grp = [a, mates[0], mates[1]], roles = grp.map(x => x.role);

@@ -88,7 +88,7 @@ function convert(gj) {
     const mine = S.slice(t.s0);
     for (const a of mine) {
       if (a.pair >= 0) continue;
-      const mates = mine.filter(b => b !== a && b.pair < 0 && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
+      const mates = mine.filter(b => b !== a && b.pair < 0 && Math.abs(b.along - a.along) < 60 && a.facing === b.facing && hav(b.s.ll, a.s.ll) < 15 && (!a.dirc || !b.dirc || a.dirc === b.dirc));
       if (mates.length === 1) { a.pair = S.indexOf(mates[0]); mates[0].pair = S.indexOf(a); }
       else if (mates.length === 2 && hav(mates[0].s.ll, mates[1].s.ll) < 15) {
         const grp = [a, mates[0], mates[1]], roles = grp.map(x => x.role);
