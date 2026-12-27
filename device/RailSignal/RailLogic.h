@@ -20,20 +20,20 @@ struct Feat   { float along; int32_t kind; char name[20]; };
 struct Grade  { int32_t t; float a0, a1; int32_t n, rise; };   // n: 1 in n, 0 = no figure, -1 = level
 #pragma pack(pop)
 
-enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE, R_EXIT, R_ANGLE, R_SHUNT };
+enum Role { R_NONE = 0, R_HOME, R_MAIN, R_LOOP, R_UPLINE, R_DOWNLINE, R_EXIT, R_ANGLE, R_SHUNT, R_BALLOON };
 static const char* roleText(int r) {
   switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
                case R_UPLINE: return "Up line"; case R_DOWNLINE: return "Down line"; case R_EXIT: return "balloon exit";
-               case R_ANGLE: return "Angle"; case R_SHUNT: return "shunt"; default: return ""; }
+               case R_ANGLE: return "Angle"; case R_SHUNT: return "shunt"; case R_BALLOON: return "balloon"; default: return ""; }
 }
 inline const char* roleShort(int r) {
   switch (r) { case R_HOME: return "home"; case R_MAIN: return "main"; case R_LOOP: return "loop";
                case R_UPLINE: return "Up"; case R_DOWNLINE: return "Dn"; case R_EXIT: return "exit";
-               case R_ANGLE: return "Ang"; case R_SHUNT: return "shnt"; default: return ""; }
+               case R_ANGLE: return "Ang"; case R_SHUNT: return "shnt"; case R_BALLOON: return "bln"; default: return ""; }
 }
 inline int roleRank(int r) {
   switch (r) { case R_UPLINE: return 1; case R_MAIN: case R_EXIT: return 2; case R_HOME: return 3;
-               case R_ANGLE: return 4; case R_DOWNLINE: return 5; case R_LOOP: return 6; case R_SHUNT: return 7; default: return 9; }
+               case R_ANGLE: return 4; case R_DOWNLINE: return 5; case R_LOOP: return 6; case R_BALLOON: return 7; case R_SHUNT: return 8; default: return 9; }
 }
 // Crossing-loop ends where the loop sits on the driver's LEFT (looking out the cab in the signal's facing direction)
 inline bool isLoopLeft(const char* name, char sDir) {
@@ -51,6 +51,8 @@ inline int cabSideRank(const Sig* s, char travel) {
   const char sDir = s->dirc == 1 ? 'U' : s->dirc == 2 ? 'D' : 0;
   const char vDir = travel ? travel : (sDir ? sDir : 'U');
   const int r = s->role;
+  if (r == R_BALLOON) return vDir == 'U' ? 0 : 3;
+  if (r == R_EXIT && a == 'S' && b == 'I') return vDir == 'D' ? 3 : 0;
   if (r == R_UPLINE || r == R_DOWNLINE || r == R_ANGLE || (a == 'W' && b == 'T' && r == R_MAIN)) {
     if (vDir == 'D') return r == R_DOWNLINE ? 1 : (r == R_UPLINE || r == R_MAIN) ? 2 : (a == 'C' && b == 'A' ? 3 : 0);
     return r == R_ANGLE ? (a == 'C' && b == 'A' ? 0 : 3) : (r == R_UPLINE || r == R_MAIN) ? 1 : 2;
@@ -153,7 +155,7 @@ class Engine {
     // road pairs & triples near you (including across upcoming section seams within 2.5 km)
     hiddenN = 0;
     char travel = travelLabel(bt, ba, dir);
-    bool firstPair = true;
+    float bestPairX = 1e9f;
     auto evalPairsOn = [&](int ti, float baseAlong, int dT, float xOff, float loLim, float hiLim) {
       const Track& tr = T[ti];
       for (int i = 0; i < tr.sn; i++) {
@@ -182,13 +184,14 @@ class Engine {
         const Sig* pick = nullptr; bool manual = false;
         if (manualRole && distinct) { for (int k = 0; k < nv; k++) if (vis[k]->role == manualRole) { pick = vis[k]; manual = true; break; } }
         if (!pick && manualName[0]) { for (int k = 0; k < nv; k++) if (!strcmp(vis[k]->name, manualName)) { pick = vis[k]; manual = true; break; } }
+        if (!pick) { for (int k = 0; k < nv; k++) if (vis[k]->flags & 16) { pick = vis[k]; break; } }
         if (!pick && travel && distinct) {
           const int want = travel == 'U' ? R_UPLINE : R_DOWNLINE;
           for (int k = 0; k < nv; k++) if (vis[k]->role == want) { pick = vis[k]; break; }
         }
         if (pick) { for (int k = 0; k < nv; k++) if (vis[k] != pick && hiddenN < 32) hidden[hiddenN++] = vis[k]; }
-        if (x > 3 && firstPair) {
-          firstPair = false; v.nRoad = nv;
+        if (x > 3 && x < bestPairX) {
+          bestPairX = x; v.nRoad = nv;
           for (int k = 0; k < nv; k++) v.roadGrp[k] = vis[k];
           v.pick = pick; v.pickManual = manual;
         }
@@ -424,7 +427,7 @@ class Engine {
     return nullptr;
   }
   static bool itemBefore(const Item& a, const Item& b) {
-    if (a.s && b.s && fabsf(a.dist - b.dist) <= 6.0f) return roleRank(a.s->role) < roleRank(b.s->role);
+    if (a.s && b.s && fabsf(a.dist - b.dist) <= 15.0f) return roleRank(a.s->role) < roleRank(b.s->role);
     return a.dist < b.dist;
   }
   static void sortItems(Item* a, int n) {

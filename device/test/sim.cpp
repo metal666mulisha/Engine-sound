@@ -235,5 +235,35 @@ int main(int argc, char** argv) {
     View vbs = run(tb, 50, E.track(tb)->len - 100, "Balloon stub -> exit");
     check(vbs.kmOk && vbs.next.s && !strcmp(vbs.next.s->name, "Mj23"), "Balloon stub shows km and Mj23");
   }
+  { // Saraji Balloon checks: Up 3-road cab order (Si17/Si16p/Si18p), Down main hides Si38 & Si22, Balloon exit auto-picks Si22
+    View vSiUp = drive("Si14", "Si16", 1500, "Saraji Up 3-road");
+    check(vSiUp.nRoad == 3 && !strcmp(vSiUp.roadGrp[0]->name, "Si17") && !strcmp(vSiUp.roadGrp[1]->name, "Si16p") && !strcmp(vSiUp.roadGrp[2]->name, "Si18p"),
+          "Saraji Up 3-road cab order Si17/Si16p/Si18p");
+    check(vSiUp.next.s && !strcmp(vSiUp.next.s->name, "Si16p"), "Saraji Up defaults to Si16p main line");
+    View vSiUpTap = drive("Si14", "Si16", 1500, "  + tap x1 (Si17)", 1);
+    check(vSiUpTap.pick && !strcmp(vSiUpTap.pick->name, "Si17") && !strcmp(vSiUpTap.next.s->name, "Si17"), "Saraji Up tap x1 picks Si17 balloon");
+    View vSiDn = drive("Si27", "Si25", 100, "Saraji Down main");
+    check(vSiDn.next.s && strcmp(vSiDn.next.s->name, "Si38") != 0, "Si38 shunt hidden on Saraji Down main line");
+    View vSiDn2 = drive("Si24", "Si25", 50, "Saraji Down throat");
+    check(vSiDn2.nRoad == 2 && !strcmp(vSiDn2.roadGrp[0]->name, "Si25") && !strcmp(vSiDn2.roadGrp[1]->name, "Si23"), "Si22 hidden on Saraji Down main throat");
+    // Find Saraji balloon section (contains "Load out" near lat -22.4165)
+    int tSar = -1;
+    for (int t = 0; t < h->nT; t++) {
+      const Track* T = E.track(t);
+      if (T->len > 2500 && T->len < 3600 && T->lS >= 0 && T->lE == T->lS) tSar = t;
+    }
+    check(tSar >= 0, "Saraji balloon section present");
+    View vSarIn, vSarOut;
+    E = Engine(); E.load(buf.data(), buf.size());
+    for (int k = 0; k <= 5; k++) { double la, lo; pointAt(tSar, 100 + k * 80, la, lo); E.update(la, lo, 8, 0, false, vSarIn); }
+    printf("%-26s km %s%.3f %c | next %s %.0f m | ", "Saraji balloon -> loader", vSarIn.kmApprox ? "~" : "", vSarIn.km, vSarIn.travel ? vSarIn.travel : '?', nm(vSarIn.next), vSarIn.next.dist);
+    for (int i = 0; i < vSarIn.nList; i++) printf("%s %.0f, ", nm(vSarIn.list[i]), vSarIn.list[i].dist);
+    printf("\n");
+    check(vSarIn.travel == 'U', "Saraji balloon entry shows UP");
+    for (int k = 0; k <= 5; k++) { double la, lo; pointAt(tSar, 2200 + k * 120, la, lo); E.update(la, lo, 8, 0, false, vSarOut); }
+    printf("%-26s km %s%.3f %c | next %s %.0f m | ROAD n=%d pick=%s\n", "Saraji balloon -> exit", vSarOut.kmApprox ? "~" : "", vSarOut.km, vSarOut.travel ? vSarOut.travel : '?', nm(vSarOut.next), vSarOut.next.dist, vSarOut.nRoad, vSarOut.pick ? vSarOut.pick->name : "-");
+    check(vSarOut.travel == 'D' && vSarOut.next.s && !strcmp(vSarOut.next.s->name, "Si22") && vSarOut.pick && !strcmp(vSarOut.pick->name, "Si22"),
+          "Saraji balloon exit shows DOWN and auto-picks Si22");
+  }
   return 0;
 }

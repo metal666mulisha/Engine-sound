@@ -9,8 +9,8 @@ android {
         applicationId = "au.tyson.railmap"
         minSdk = 26
         targetSdk = 34
-        versionCode = 212
-        versionName = "2.12"
+        versionCode = 216
+        versionName = "2.16"
     }
     signingConfigs {
         getByName("debug") {

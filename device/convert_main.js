@@ -7,8 +7,8 @@
 //   peg    : along, km
 //   feat   : along, kind, name[20]
 //   grade  : track, a0, a1, n, rise   (n: 1 in n, 0 = no figure, -1 = level; rise +1/-1 along the section)
-const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7, "shunt": 8 };
-const ROLE_RANK = { "Up line": 1, "main line": 2, "balloon exit": 2, "home": 3, "Angle": 4, "Down line": 5, "loop": 6, "shunt": 7 };
+const ROLE_CODE = { "home": 1, "main line": 2, "loop": 3, "Up line": 4, "Down line": 5, "balloon exit": 6, "Angle": 7, "shunt": 8, "balloon": 9 };
+const ROLE_RANK = { "Up line": 1, "main line": 2, "balloon exit": 2, "home": 3, "Angle": 4, "Down line": 5, "loop": 6, "balloon": 7, "shunt": 8 };
 const FEAT_CODE = { speed: 1, neutral: 2, crossing: 3, other: 4 };
 
 function buildNetwork(gj) {
